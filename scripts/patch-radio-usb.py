@@ -209,6 +209,35 @@ else:
     ids.write_text(itext.replace(ID_OLD, ID_NEW), encoding='utf-8')
     print('KestrelUsbIds.h: TP-Link 2357:0150 (RTL8832CU) added')
 
+# SetStationIdentity (the AWDL address-CAM / ACK identity) is gated to PCIe in
+# the fork, but HalKestrel::set_station_identity is bus-neutral (H2C addr-cam
+# over CH12 + register writes), so allow it on USB too. Without it the card
+# never ACKs the iPhone's unicast frames.
+dev = root / 'upstream' / 'devourer' / 'src' / 'kestrel' / 'RtlKestrelDevice.cpp'
+dtext = dev.read_text(encoding='utf-8')
+DEV_OLD = NL.join([
+    '  if (!_tx_up || _device.is_usb()) {',
+    '    _logger->error("Kestrel: SetStationIdentity needs a PCIe RTL8852BE/CE "',
+    '                   "after InitWrite");',
+    '    return false;',
+    '  }',
+    '',
+])
+DEV_NEW = NL.join([
+    '  if (!_tx_up) { /* nekodrop (USB): HAL identity is bus-neutral */',
+    '    _logger->error("Kestrel: SetStationIdentity needs InitWrite first");',
+    '    return false;',
+    '  }',
+    '',
+])
+if 'nekodrop (USB): HAL identity is bus-neutral' in dtext:
+    print('RtlKestrelDevice.cpp: USB station identity already enabled')
+else:
+    if dtext.count(DEV_OLD) != 1:
+        sys.exit('RtlKestrelDevice.cpp: SetStationIdentity gate moved; update patch-radio-usb.py')
+    dev.write_text(dtext.replace(DEV_OLD, DEV_NEW), encoding='utf-8')
+    print('RtlKestrelDevice.cpp: USB station identity enabled')
+
 # DeviceSession.h lives in examples/common, off the radio's include path.
 cmake = root / 'radio' / 'CMakeLists.txt'
 ctext = cmake.read_text(encoding='utf-8')
