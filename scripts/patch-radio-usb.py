@@ -258,3 +258,129 @@ else:
         sys.exit('radio/CMakeLists.txt: winawdl_radio target moved; update patch-radio-usb.py')
     cmake.write_text(ctext.replace(CMAKE_OLD, CMAKE_NEW), encoding='utf-8')
     print('radio/CMakeLists.txt: DeviceSession.h include path and NOMINMAX added')
+
+# awdl_sniff: add the same --usb vid:pid open path so the pure-monitor RX census
+# (Init, CCA on) can run on the USB adapter. Decisive RX diagnostic: it counts
+# every frame heard, AWDL or not.
+sniff = root / 'radio' / 'awdl_sniff.cpp'
+stext = sniff.read_text(encoding='utf-8')
+SNIFF_INC_OLD = '#include "PcieTransport.h"' + NL
+SNIFF_INC_NEW = NL.join([
+    '#include "PcieTransport.h"',
+    '#include <libusb.h>',
+    '#include <string>',
+    '#include <string_view>',
+    '#include "DeviceSession.h"',
+    '#include "UsbOpen.h"',
+    '#include "kestrel/KestrelUsbIds.h"',
+    '',
+])
+SNIFF_OPEN_OLD = NL.join([
+    '  auto transport = devourer::PcieTransport::Open("win", logger);',
+    '  if (!transport) return 1;',
+    '  WiFiDriver driver(logger);',
+    '  auto radio =',
+    '      driver.CreateRadioPcie(std::move(transport), devourer::DeviceConfig{});',
+    '  if (!radio) return 1;',
+    '',
+])
+SNIFF_OPEN_NEW = NL.join([
+    '  std::string usb_id; /* nekodrop (USB) */',
+    '  ChannelWidth_t width = CHANNEL_WIDTH_20;',
+    '  bool use_tx = false;',
+    '  for (int i = 1; i < argc; i++) {',
+    '    const std::string_view a = argv[i];',
+    '    if (a == "--usb" && i + 1 < argc) usb_id = argv[++i];',
+    '    else if (a == "--width" && i + 1 < argc) {',
+    '      const int w = std::atoi(argv[++i]);',
+    '      width = w == 80 ? CHANNEL_WIDTH_80 : w == 40 ? CHANNEL_WIDTH_40',
+    '                                                   : CHANNEL_WIDTH_20;',
+    '    } else if (a == "--tx") use_tx = true;',
+    '  }',
+    '  WiFiDriver driver(logger);',
+    '  std::unique_ptr<IRadio> radio;',
+    '  devourer::DeviceSession usb_session{logger};',
+    '  if (!usb_id.empty()) {',
+    '    uint16_t vid = 0, pid = 0;',
+    '    if (std::sscanf(usb_id.c_str(), "%hx:%hx", &vid, &pid) != 2 ||',
+    '        !kestrel::variant_for_usb_id(vid, pid)) {',
+    '      logger->error("sniff: --usb {} is not a Kestrel USB vid:pid", usb_id);',
+    '      return 2;',
+    '    }',
+    '    libusb_context *ctx = nullptr;',
+    '    if (libusb_init(&ctx) < 0) return 1;',
+    '    usb_session.adopt_context(ctx);',
+    '    libusb_device_handle *handle =',
+    '        libusb_open_device_with_vid_pid(ctx, vid, pid);',
+    '    if (!handle) {',
+    '      logger->error("sniff: USB {:04x}:{:04x} not found", vid, pid);',
+    '      return 1;',
+    '    }',
+    '    std::shared_ptr<devourer::UsbDeviceLock> lock;',
+    '    if (devourer::claim_interface_reset_reopen(ctx, handle, logger, true,',
+    '                                               lock) != 0) {',
+    '      usb_session.adopt_handle(handle);',
+    '      return 1;',
+    '    }',
+    '    usb_session.adopt_handle(handle);',
+    '    usb_session.adopt_lock(lock);',
+    '    radio = driver.CreateRadio(handle, ctx, lock, devourer::DeviceConfig{});',
+    '  } else {',
+    '    auto transport = devourer::PcieTransport::Open("win", logger);',
+    '    if (!transport) return 1;',
+    '    radio = driver.CreateRadioPcie(std::move(transport),',
+    '                                   devourer::DeviceConfig{});',
+    '  }',
+    '  if (!radio) return 1;',
+    '',
+])
+SNIFF_INIT_OLD = NL.join([
+    '    radio->Init([&census](const Packet &packet) { census.on_packet(packet); },',
+    '                SelectedChannel{.Channel = static_cast<uint8_t>(channel),',
+    '                                .ChannelOffset = 0,',
+    '                                .ChannelWidth = CHANNEL_WIDTH_20,',
+    '                                .Band = 0});',
+    '',
+])
+SNIFF_INIT_NEW = NL.join([
+    '    const SelectedChannel sel{.Channel = static_cast<uint8_t>(channel),',
+    '                              .ChannelOffset = 0,',
+    '                              .ChannelWidth = width,',
+    '                              .Band = 0};',
+    '    if (use_tx) {',
+    '      radio->InitWrite(sel);',
+    '      radio->StartRxLoop(',
+    '          [&census](const Packet &packet) { census.on_packet(packet); });',
+    '    } else {',
+    '      radio->Init([&census](const Packet &packet) { census.on_packet(packet); },',
+    '                  sel);',
+    '    }',
+    '',
+])
+if 'nekodrop (USB)' in stext:
+    print('awdl_sniff.cpp: USB open path already present')
+else:
+    for what, old in (('the include block', SNIFF_INC_OLD),
+                      ('the transport open', SNIFF_OPEN_OLD),
+                      ('the Init call', SNIFF_INIT_OLD)):
+        if stext.count(old) != 1:
+            sys.exit(f'awdl_sniff.cpp: {what} moved; update patch-radio-usb.py')
+    stext = (stext.replace(SNIFF_INC_OLD, SNIFF_INC_NEW)
+                  .replace(SNIFF_OPEN_OLD, SNIFF_OPEN_NEW)
+                  .replace(SNIFF_INIT_OLD, SNIFF_INIT_NEW))
+    sniff.write_text(stext, encoding='utf-8')
+    print('awdl_sniff.cpp: --usb vid:pid + --width/--tx monitor census added')
+
+# awdl_sniff needs the DeviceSession include path too.
+if 'awdl_sniff PRIVATE' not in ctext:
+    ctext2 = cmake.read_text(encoding='utf-8')
+    SNIFF_CMAKE_OLD = 'winawdl_radio_program(awdl_sniff awdl_sniff.cpp)' + NL
+    SNIFF_CMAKE_NEW = (SNIFF_CMAKE_OLD +
+                       'target_include_directories(awdl_sniff PRIVATE '
+                       '"${WINAWDL_ROOT}/upstream/devourer/examples/common")' + NL +
+                       'target_compile_definitions(awdl_sniff PRIVATE NOMINMAX)' + NL)
+    if ctext2.count(SNIFF_CMAKE_OLD) == 1:
+        cmake.write_text(ctext2.replace(SNIFF_CMAKE_OLD, SNIFF_CMAKE_NEW), encoding='utf-8')
+        print('radio/CMakeLists.txt: awdl_sniff include path added')
+    else:
+        sys.exit('radio/CMakeLists.txt: awdl_sniff target moved; update patch-radio-usb.py')
