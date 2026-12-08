@@ -56,6 +56,7 @@ $env:VCPKG_ROOT = $vcpkgRoot
 # exists) fails vcpkg install outright. Fall back to a build-local cache.
 if ($env:VCPKG_DEFAULT_BINARY_CACHE -and
     -not (Test-Path $env:VCPKG_DEFAULT_BINARY_CACHE)) {
+  Write-Warning "VCPKG_DEFAULT_BINARY_CACHE '$env:VCPKG_DEFAULT_BINARY_CACHE' does not exist; using a build-local cache."
   $env:VCPKG_DEFAULT_BINARY_CACHE = Join-Path $repo 'build\vcpkg-archives'
   New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 }
