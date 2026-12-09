@@ -439,20 +439,16 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task AnswerAnnounceAsync(Peer peer, CancellationToken ct)
     {
-        var endpoint = peer.BaseUrl;
-        if (endpoint.StartsWith("https://", StringComparison.Ordinal) && IsCertificateFingerprint(peer.Fingerprint))
+        try
         {
-            try
-            {
-                using var http = CreatePeerClient(peer.Fingerprint);
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                cts.CancelAfter(TimeSpan.FromSeconds(5));
-                using var body = new StringContent(Info().ToJsonString(), Encoding.UTF8, "application/json");
-                using var resp = await http.PostAsync(endpoint + "/api/localsend/v2/register", body, cts.Token);
-                if (resp.IsSuccessStatusCode) return;
-            }
-            catch (Exception) when (!ct.IsCancellationRequested) { }
+            using var http = CreatePeerClient(peer.Fingerprint);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            using var body = new StringContent(Info().ToJsonString(), Encoding.UTF8, "application/json");
+            using var resp = await http.PostAsync(peer.BaseUrl + "/api/localsend/v2/register", body, cts.Token);
+            if (resp.IsSuccessStatusCode) return;
         }
+        catch (Exception) when (!ct.IsCancellationRequested) { }
         /* The member's server is not reachable: answer on multicast instead. */
         Socket? udp;
         lock (_lock) udp = _udp;
@@ -855,7 +851,6 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task SendUrlsAsync(string id, Peer peer, IReadOnlyList<string> urls, CancellationToken ct)
     {
-        var endpoint = VerifiedSendEndpoint(peer);
         using var http = CreatePeerClient(peer.Fingerprint);
         var items = urls.Select((url, index) => (Url: url, Index: index))
             .Where(item => SendRules.IsSendableUrl(item.Url))
@@ -884,7 +879,7 @@ public sealed class LocalSendEngine : IShareProtocol
         using (var askCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             askCts.CancelAfter(TimeSpan.FromMinutes(3));
-            using var resp = await PostPrepareAsync(http, endpoint, prepare.ToJsonString(), askCts.Token);
+            using var resp = await PostPrepareAsync(http, peer, prepare.ToJsonString(), askCts.Token);
             switch ((int)resp.StatusCode)
             {
                 case 200: break;
@@ -960,7 +955,6 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task SendAsync(string id, Peer peer, IReadOnlyList<string> paths, CancellationToken ct)
     {
-        var endpoint = VerifiedSendEndpoint(peer);
         using var http = CreatePeerClient(peer.Fingerprint);
         var selected = paths.Select((path, index) => (File: new FileInfo(path), Index: index))
             .Where(item => item.File.Exists).ToArray();
@@ -999,7 +993,7 @@ public sealed class LocalSendEngine : IShareProtocol
         using (var askCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             askCts.CancelAfter(TimeSpan.FromMinutes(3)); /* the receiver's user decides meanwhile */
-            using var resp = await PostPrepareAsync(http, endpoint, prepare.ToJsonString(), askCts.Token);
+            using var resp = await PostPrepareAsync(http, peer, prepare.ToJsonString(), askCts.Token);
             switch ((int)resp.StatusCode)
             {
                 case 200: break;
@@ -1083,22 +1077,36 @@ public sealed class LocalSendEngine : IShareProtocol
     }
 
 
-    static async Task<HttpResponseMessage> PostPrepareAsync(HttpClient http, string endpoint, string json, CancellationToken ct)
-    {
-        using var body = new StringContent(json, Encoding.UTF8, "application/json");
-        return await http.PostAsync(endpoint + "/api/localsend/v2/prepare-upload", body, ct);
-    }
-
-    static string VerifiedSendEndpoint(Peer peer)
+    // Only preparation can switch schemes. Upload and cancellation use the endpoint that answered.
+    async Task<HttpResponseMessage> PostPrepareAsync(HttpClient http, Peer peer, string json, CancellationToken ct)
     {
         var endpoint = peer.BaseUrl;
-        if (!endpoint.StartsWith("https://", StringComparison.Ordinal) || !IsCertificateFingerprint(peer.Fingerprint))
-            throw new InvalidOperationException(L.T("ls.err.identity"));
-        return endpoint;
-    }
+        try
+        {
+            return await PostAsync(endpoint);
+        }
+        catch (HttpRequestException first) when (!ct.IsCancellationRequested &&
+            first.StatusCode is null && !IsPeerCertificateMismatch(first))
+        {
+            // Snapshot the address and port. A discovery update must not redirect this transfer.
+            var schemeEnd = endpoint.IndexOf(':');
+            var scheme = endpoint[..schemeEnd] == "https" ? "http" : "https";
+            var alternate = scheme + endpoint[schemeEnd..];
+            Say($"prepare-upload to {endpoint} got no answer: {Describe(first)}; trying {alternate}");
+            return await PostAsync(alternate);
+        }
 
-    static bool IsCertificateFingerprint(string fingerprint) =>
-        fingerprint.Length == 64 && fingerprint.All(char.IsAsciiHexDigit);
+        async Task<HttpResponseMessage> PostAsync(string target)
+        {
+            if (target.StartsWith("http://", StringComparison.Ordinal))
+                Say($"prepare-upload to {target} uses unencrypted HTTP without receiver certificate verification");
+            using var request = new HttpRequestMessage(HttpMethod.Post, target + "/api/localsend/v2/prepare-upload")
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+            return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        }
+    }
 
     internal static bool MatchesPeerCertificate(string fingerprint, X509Certificate? certificate) =>
         certificate is not null && string.Equals(
@@ -1117,19 +1125,30 @@ public sealed class LocalSendEngine : IShareProtocol
             ConnectTimeout = TimeSpan.FromSeconds(4),
             SslOptions = new SslClientAuthenticationOptions
             {
-                RemoteCertificateValidationCallback = (_, remote, _, _) => MatchesPeerCertificate(fingerprint, remote),
+                // Distinguish a rejected certificate from a server that does not speak TLS.
+                RemoteCertificateValidationCallback = (_, remote, _, _) => MatchesPeerCertificate(fingerprint, remote)
+                    ? true : throw new PeerCertificateMismatchException(),
                 ClientCertificates = new X509CertificateCollection { cert },
                 LocalCertificateSelectionCallback = (_, _, _, _, _) => cert,
             },
         }) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
-    static string SendFailureReason(Exception error) => error switch
+    sealed class PeerCertificateMismatchException() : AuthenticationException("LocalSend receiver certificate does not match its fingerprint");
+
+    static bool IsPeerCertificateMismatch(Exception? error)
     {
-        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => L.T("ls.err.identity"),
-        HttpRequestException { StatusCode: null } or IOException => L.T("ls.err.unreachable"),
-        _ => error.Message,
-    };
+        for (; error is not null; error = error.InnerException)
+            if (error is PeerCertificateMismatchException) return true;
+        return false;
+    }
+
+    static string SendFailureReason(Exception error)
+    {
+        if (IsPeerCertificateMismatch(error)) return L.T("ls.err.identity");
+        return error is HttpRequestException { StatusCode: null } or IOException
+            ? L.T("ls.err.unreachable") : error.Message;
+    }
 
     /// <summary>An exception and its inner ones, for the log (.NET's outer HTTP message alone says nothing).</summary>
     static string Describe(Exception e)

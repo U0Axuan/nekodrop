@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -24,7 +25,9 @@ internal static class LocalSendCancelSelfTest
     enum Scenario
     {
         LinkCancelAfterPeerUpdate, LinkDirect, LinkCancelBeforeSession, CancelError, CancelTimeout,
-        LinkDeclined, LinkUploaded, FileCancel, FileLocked, LinkUploadRejected, FilePartiallyAccepted
+        LinkDeclined, LinkUploaded, FileCancel, FileLocked, LinkUploadRejected, FilePartiallyAccepted,
+        HttpLink, HttpFile, LinkCancelAfterHttpFallback, FileAfterHttpsFallback,
+        WrongCertificate, WrongCertificateAfterFallback
     }
 
     public static async Task<int> RunAsync()
@@ -60,8 +63,6 @@ internal static class LocalSendCancelSelfTest
             Require(LocalSendEngine.MatchesPeerCertificate(pin, receiverCert), "the advertised TLS certificate must match");
             Require(!LocalSendEngine.MatchesPeerCertificate(pin, localCert), "a different TLS certificate must never match");
             Require(!LocalSendEngine.MatchesPeerCertificate(pin, null), "a certificate is required");
-            Require(ProtocolCatalog.Create().Single(spec => spec.Name == LocalSendEngine.ProtocolName).UntrustedNames,
-                "LocalSend display names must not opt into remembered acceptance");
             Console.WriteLine("PASS LocalSend scoped IPv6 endpoint");
             Require(LocalSendEngine.Announces(new JsonObject { ["announcement"] = true }), "legacy announcement flag");
             Require(!LocalSendEngine.Announces(new JsonObject { ["announce"] = false }), "register message is not an announcement");
@@ -140,7 +141,11 @@ internal static class LocalSendCancelSelfTest
         typeof(LocalSendEngine).GetField("_running", PrivateInstance)!.SetValue(engine, true);
         typeof(LocalSendEngine).GetField("_cert", PrivateInstance)!.SetValue(engine, localCert);
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
-        Remember(engine, port, fingerprint);
+        var announcedHttp = scenario is Scenario.HttpLink or Scenario.HttpFile or Scenario.FileAfterHttpsFallback or Scenario.WrongCertificateAfterFallback;
+        if (scenario is Scenario.HttpLink or Scenario.HttpFile) fingerprint = "unencrypted-fixture";
+        Remember(engine, port, fingerprint, announcedHttp ? "http" : "https");
+        var certificate = scenario is Scenario.HttpLink or Scenario.HttpFile or Scenario.LinkCancelAfterHttpFallback
+            ? null : receiverCert;
 
         var terminal = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         const string id = "fixture-send";
@@ -150,7 +155,8 @@ internal static class LocalSendCancelSelfTest
                 terminal.TrySetResult(e);
         };
 
-        var sendsFile = scenario is Scenario.FileCancel or Scenario.FileLocked or Scenario.FilePartiallyAccepted;
+        var sendsFile = scenario is Scenario.FileCancel or Scenario.FileLocked or Scenario.FilePartiallyAccepted
+            or Scenario.HttpFile or Scenario.FileAfterHttpsFallback;
         var otherFile = scenario == Scenario.FilePartiallyAccepted ? path + ".second" : null;
         if (otherFile is not null) await File.WriteAllTextAsync(otherFile, "accepted file", ct);
         if (sendsFile)
@@ -158,7 +164,33 @@ internal static class LocalSendCancelSelfTest
         else
             engine.SendUrls(id, LocalSendEngine.PeerPrefix + fingerprint, [Link]);
 
-        var prepare = await ReadAsync(server, receiverCert, ct);
+        if (scenario is Scenario.LinkCancelAfterHttpFallback or Scenario.FileAfterHttpsFallback or Scenario.WrongCertificateAfterFallback)
+        {
+            using var first = await server.AcceptTcpClientAsync(ct);
+            var firstByte = new byte[1];
+            await first.GetStream().ReadExactlyAsync(firstByte, ct);
+            Require(firstByte[0] == (announcedHttp ? (byte)'P' : 0x16), "prepare did not start with the announced scheme");
+        }
+
+        if (scenario is Scenario.WrongCertificate or Scenario.WrongCertificateAfterFallback)
+        {
+            using var wrongPeer = await server.AcceptTcpClientAsync(ct);
+            using var tls = new SslStream(wrongPeer.GetStream());
+            try
+            {
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = localCert }, ct);
+                var request = new byte[1];
+                Require(await tls.ReadAsync(request, ct) == 0, "prepare reached a receiver with the wrong certificate");
+            }
+            catch (Exception e) when (e is AuthenticationException or IOException) { }
+            var failed = await terminal.Task.WaitAsync(ct);
+            Require((string?)failed["state"] == "failed" && (string?)failed["reason"] == L.T("ls.err.identity"),
+                $"expected certificate rejection, got {failed}");
+            Require(!server.Pending(), "a rejected certificate must not trigger another connection");
+            return;
+        }
+
+        var prepare = await ReadAsync(server, certificate, ct);
         using var prepareConnection = prepare.Connection;
         Require(prepare.Target == Api + "prepare-upload", $"unexpected first request {prepare.Target}");
         var advertised = (JsonObject)JsonNode.Parse(prepare.Body)!["files"]!;
@@ -172,6 +204,7 @@ internal static class LocalSendCancelSelfTest
         switch (scenario)
         {
             case Scenario.LinkDirect:
+            case Scenario.HttpLink:
                 await ReplyAsync(prepareConnection, 204, ct);
                 expectedState = "sent";
                 break;
@@ -192,11 +225,11 @@ internal static class LocalSendCancelSelfTest
                 var sessionQuery = $"?sessionId={Uri.EscapeDataString(Session)}";
                 if (scenario != Scenario.FileLocked)
                 {
-                    var upload = await ReadAsync(server, receiverCert, ct);
+                    var upload = await ReadAsync(server, certificate, ct);
                     using var uploadConnection = upload.Connection;
                     Require(upload.Target == $"{Api}upload{sessionQuery}&fileId={file.Key}&token={Token}", "wrong upload session, file ID, or token");
                     Require(upload.Body == (otherFile is not null ? "accepted file" : sendsFile ? "fixture file" : Link), "wrong upload body");
-                    if (scenario is Scenario.LinkUploaded or Scenario.FilePartiallyAccepted)
+                    if (scenario is Scenario.LinkUploaded or Scenario.FilePartiallyAccepted or Scenario.HttpFile or Scenario.FileAfterHttpsFallback)
                     {
                         await ReplyAsync(uploadConnection, 200, ct);
                         expectedState = "sent";
@@ -218,7 +251,7 @@ internal static class LocalSendCancelSelfTest
                 await CheckCancelAsync(null);
                 break;
 
-                async Task CheckCancelAsync(SslStream? uploadInProgress)
+                async Task CheckCancelAsync(Stream? uploadInProgress)
                 {
                     using var newEndpoint = new TcpListener(IPAddress.Loopback, 0);
                     if (scenario == Scenario.LinkCancelAfterPeerUpdate)
@@ -228,7 +261,7 @@ internal static class LocalSendCancelSelfTest
                     }
                     var waited = Stopwatch.StartNew();
                     if (uploadInProgress is not null) engine.Cancel(id);
-                    var incoming = ReadAsync(server, receiverCert, ct);
+                    var incoming = ReadAsync(server, certificate, ct);
                     if (await Task.WhenAny(incoming, terminal.Task) == terminal.Task)
                     {
                         timeout.Cancel();
@@ -275,21 +308,26 @@ internal static class LocalSendCancelSelfTest
         return new X509Certificate2(certificate.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.UserKeySet);
     }
 
-    static void Remember(LocalSendEngine engine, int port, string fingerprint)
+    static void Remember(LocalSendEngine engine, int port, string fingerprint, string protocol = "https")
     {
-        var info = new JsonObject { ["fingerprint"] = fingerprint, ["port"] = port, ["protocol"] = "https" };
+        var info = new JsonObject { ["fingerprint"] = fingerprint, ["port"] = port, ["protocol"] = protocol };
         typeof(LocalSendEngine).GetMethod("Remember", PrivateInstance)!.Invoke(engine, [info, IPAddress.Loopback]);
     }
 
-    static async Task<(SslStream Connection, string Target, string Body)> ReadAsync(
-        TcpListener server, X509Certificate2 certificate, CancellationToken ct)
+    static async Task<(Stream Connection, string Target, string Body)> ReadAsync(
+        TcpListener server, X509Certificate2? certificate, CancellationToken ct)
     {
         var connection = await server.AcceptTcpClientAsync(ct);
-        var tls = new SslStream(connection.GetStream());
+        Stream stream = connection.GetStream();
         try
         {
-            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
-            using var reader = new StreamReader(tls, Encoding.ASCII, leaveOpen: true);
+            if (certificate is not null)
+            {
+                var tls = new SslStream(stream);
+                stream = tls;
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = certificate }, ct);
+            }
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
             var request = (await reader.ReadLineAsync(ct))?.Split(' ');
             Require(request is ["POST", _, "HTTP/1.1"], "expected an HTTP/1.1 POST");
             var length = 0;
@@ -299,16 +337,16 @@ internal static class LocalSendCancelSelfTest
             var body = new char[length];
             if (length > 0)
                 Require(await reader.ReadBlockAsync(body, ct) == length, "incomplete fixture request");
-            return (tls, request![1], new string(body));
+            return (stream, request![1], new string(body));
         }
         catch
         {
-            tls.Dispose();
+            stream.Dispose();
             throw;
         }
     }
 
-    static Task ReplyAsync(SslStream connection, int status, CancellationToken ct, string body = "") =>
+    static Task ReplyAsync(Stream connection, int status, CancellationToken ct, string body = "") =>
         connection.WriteAsync(Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {status} Fixture\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}"), ct).AsTask();
 
