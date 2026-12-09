@@ -58,7 +58,6 @@ public sealed class LocalSendEngine : IShareProtocol
     Socket? _udp;
     Timer? _timer;
     DateTime _lastAnnounce = DateTime.MinValue;
-    HttpClient? _http;
 
     sealed class Peer
     {
@@ -180,21 +179,6 @@ public sealed class LocalSendEngine : IShareProtocol
             _run = new CancellationTokenSource();
             ct = _run.Token;
             _running = true;
-            _http = new HttpClient(new SocketsHttpHandler
-            {
-                /* Members use self-signed certificates; the fingerprint, not a CA, says who they are.
-                 * A receiver also demands ours as a client certificate (how it learns the
-                 * sender's fingerprint) and drops the TLS handshake without one: the
-                 * official Android app does (OnePlus, protocol 2.2). */
-                SslOptions = new SslClientAuthenticationOptions
-                {
-                    RemoteCertificateValidationCallback = (_, _, _, _) => true,
-                    ClientCertificates = new X509CertificateCollection { _cert! },
-                    LocalCertificateSelectionCallback = (_, _, _, _, _) => _cert!,
-                },
-                ConnectTimeout = TimeSpan.FromSeconds(4),
-                PooledConnectionLifetime = TimeSpan.FromMinutes(1),
-            }) { Timeout = Timeout.InfiniteTimeSpan };
         }
         try
         {
@@ -247,8 +231,7 @@ public sealed class LocalSendEngine : IShareProtocol
         try { _tcp?.Stop(); } catch (Exception) { }
         try { _udp?.Dispose(); } catch (Exception) { }
         _timer?.Dispose();
-        _http?.Dispose();
-        _tcp = null; _udp = null; _timer = null; _http = null;
+        _tcp = null; _udp = null; _timer = null;
         foreach (var id in _peers.Keys)
             if (_peers.TryRemove(id, out var p)) Emit(new JsonObject { ["event"] = "peer_gone", ["id"] = p.Id });
         Say("off");
@@ -456,17 +439,20 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task AnswerAnnounceAsync(Peer peer, CancellationToken ct)
     {
-        var http = _http;
-        if (http is null) return;
-        try
+        var endpoint = peer.BaseUrl;
+        if (endpoint.StartsWith("https://", StringComparison.Ordinal) && IsCertificateFingerprint(peer.Fingerprint))
         {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(5));
-            using var body = new StringContent(Info().ToJsonString(), Encoding.UTF8, "application/json");
-            using var resp = await http.PostAsync(peer.BaseUrl + "/api/localsend/v2/register", body, cts.Token);
-            if (resp.IsSuccessStatusCode) return;
+            try
+            {
+                using var http = CreatePeerClient(peer.Fingerprint);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(TimeSpan.FromSeconds(5));
+                using var body = new StringContent(Info().ToJsonString(), Encoding.UTF8, "application/json");
+                using var resp = await http.PostAsync(endpoint + "/api/localsend/v2/register", body, cts.Token);
+                if (resp.IsSuccessStatusCode) return;
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { }
         }
-        catch (Exception) when (!ct.IsCancellationRequested) { }
         /* The member's server is not reachable: answer on multicast instead. */
         Socket? udp;
         lock (_lock) udp = _udp;
@@ -843,7 +829,7 @@ public sealed class LocalSendEngine : IShareProtocol
     public void SendUrls(string id, string peerId, IReadOnlyList<string> urls)
     {
         var fp = peerId.StartsWith(PeerPrefix, StringComparison.Ordinal) ? peerId[PeerPrefix.Length..] : peerId;
-        if (!_peers.TryGetValue(fp, out var peer) || _http is null)
+        if (!_running || !_peers.TryGetValue(fp, out var peer))
         {
             Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "peer_gone" });
             return;
@@ -860,7 +846,7 @@ public sealed class LocalSendEngine : IShareProtocol
             catch (Exception e)
             {
                 Say($"send url to {peer.Alias} failed: {Describe(e)}");
-                var reason = e is HttpRequestException { StatusCode: null } or IOException ? L.T("ls.err.unreachable") : e.Message;
+                var reason = SendFailureReason(e);
                 Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = reason });
             }
             finally { _sends.TryRemove(id, out _); }
@@ -869,7 +855,8 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task SendUrlsAsync(string id, Peer peer, IReadOnlyList<string> urls, CancellationToken ct)
     {
-        var http = _http ?? throw new InvalidOperationException("LocalSend is off");
+        var endpoint = VerifiedSendEndpoint(peer);
+        using var http = CreatePeerClient(peer.Fingerprint);
         var items = urls.Select((url, index) => (Url: url, Index: index))
             .Where(item => SendRules.IsSendableUrl(item.Url))
             .Select(item => (item.Url, item.Index, Bytes: Encoding.UTF8.GetBytes(item.Url))).ToList();
@@ -897,7 +884,7 @@ public sealed class LocalSendEngine : IShareProtocol
         using (var askCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             askCts.CancelAfter(TimeSpan.FromMinutes(3));
-            using var resp = await PostPrepareAsync(http, peer, prepare.ToJsonString(), askCts.Token);
+            using var resp = await PostPrepareAsync(http, endpoint, prepare.ToJsonString(), askCts.Token);
             switch ((int)resp.StatusCode)
             {
                 case 200: break;
@@ -946,7 +933,7 @@ public sealed class LocalSendEngine : IShareProtocol
     public void SendFiles(string id, string peerId, IReadOnlyList<string> files)
     {
         var fp = peerId.StartsWith(PeerPrefix, StringComparison.Ordinal) ? peerId[PeerPrefix.Length..] : peerId;
-        if (!_peers.TryGetValue(fp, out var peer) || _http is null)
+        if (!_running || !_peers.TryGetValue(fp, out var peer))
         {
             Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "peer_gone" });
             return;
@@ -964,7 +951,7 @@ public sealed class LocalSendEngine : IShareProtocol
             {
                 Say($"send to {peer.Alias} failed: {Describe(e)}");
                 /* A connection-level failure gets a plain sentence, not .NET's "An error occurred while sending the request". */
-                var reason = e is HttpRequestException { StatusCode: null } or IOException ? L.T("ls.err.unreachable") : e.Message;
+                var reason = SendFailureReason(e);
                 Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = reason });
             }
             finally { _sends.TryRemove(id, out _); }
@@ -973,7 +960,8 @@ public sealed class LocalSendEngine : IShareProtocol
 
     async Task SendAsync(string id, Peer peer, IReadOnlyList<string> paths, CancellationToken ct)
     {
-        var http = _http ?? throw new InvalidOperationException("LocalSend is off");
+        var endpoint = VerifiedSendEndpoint(peer);
+        using var http = CreatePeerClient(peer.Fingerprint);
         var selected = paths.Select((path, index) => (File: new FileInfo(path), Index: index))
             .Where(item => item.File.Exists).ToArray();
         var infos = selected.Select(item => item.File).ToList();
@@ -1011,7 +999,7 @@ public sealed class LocalSendEngine : IShareProtocol
         using (var askCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
         {
             askCts.CancelAfter(TimeSpan.FromMinutes(3)); /* the receiver's user decides meanwhile */
-            using var resp = await PostPrepareAsync(http, peer, prepare.ToJsonString(), askCts.Token);
+            using var resp = await PostPrepareAsync(http, endpoint, prepare.ToJsonString(), askCts.Token);
             switch ((int)resp.StatusCode)
             {
                 case 200: break;
@@ -1095,41 +1083,53 @@ public sealed class LocalSendEngine : IShareProtocol
     }
 
 
-    /// <summary>
-    /// prepare-upload, trying the other scheme once if the first got no answer at
-    /// all: a member announces "https" or "http", but one that turned encryption
-    /// off (or on) since, or announced it wrong, then still works. The scheme that
-    /// answered is kept for the uploads.
-    /// </summary>
-    async Task<HttpResponseMessage> PostPrepareAsync(HttpClient http, Peer peer, string json, CancellationToken ct)
+    static async Task<HttpResponseMessage> PostPrepareAsync(HttpClient http, string endpoint, string json, CancellationToken ct)
     {
-        try
-        {
-            using var body = new StringContent(json, Encoding.UTF8, "application/json");
-            return await http.PostAsync(peer.BaseUrl + "/api/localsend/v2/prepare-upload", body, ct);
-        }
-        catch (HttpRequestException first) when (!ct.IsCancellationRequested && first.StatusCode is null)
-        {
-            Say($"prepare-upload to {peer.BaseUrl} got no answer: {Describe(first)}; trying {(peer.Https ? "http" : "https")}");
-            peer.Https = !peer.Https;
-            try
-            {
-                using var body = new StringContent(json, Encoding.UTF8, "application/json");
-                var resp = await http.PostAsync(peer.BaseUrl + "/api/localsend/v2/prepare-upload", body, ct);
-                Say($"{peer.Alias} answers on {(peer.Https ? "https" : "http")}");
-                return resp;
-            }
-            catch (HttpRequestException second) when (!ct.IsCancellationRequested)
-            {
-                peer.Https = !peer.Https;
-                Say($"prepare-upload to {peer.Alias} failed both ways: {Describe(second)}");
-                throw new LocalSendUnreachable(first);
-            }
-        }
+        using var body = new StringContent(json, Encoding.UTF8, "application/json");
+        return await http.PostAsync(endpoint + "/api/localsend/v2/prepare-upload", body, ct);
     }
 
-    /// <summary>The receiver's LocalSend did not answer at all (not running, asleep, or blocked).</summary>
-    sealed class LocalSendUnreachable(Exception inner) : Exception(L.T("ls.err.unreachable"), inner);
+    static string VerifiedSendEndpoint(Peer peer)
+    {
+        var endpoint = peer.BaseUrl;
+        if (!endpoint.StartsWith("https://", StringComparison.Ordinal) || !IsCertificateFingerprint(peer.Fingerprint))
+            throw new InvalidOperationException(L.T("ls.err.identity"));
+        return endpoint;
+    }
+
+    static bool IsCertificateFingerprint(string fingerprint) =>
+        fingerprint.Length == 64 && fingerprint.All(char.IsAsciiHexDigit);
+
+    internal static bool MatchesPeerCertificate(string fingerprint, X509Certificate? certificate) =>
+        certificate is not null && string.Equals(
+            Convert.ToHexString(certificate.GetCertHash(HashAlgorithmName.SHA256)),
+            fingerprint, StringComparison.OrdinalIgnoreCase);
+
+    HttpClient CreatePeerClient(string fingerprint)
+    {
+        var cert = _cert ?? throw new InvalidOperationException("LocalSend is off");
+        // Each client is scoped to one advertised fingerprint, including its
+        // pooled connections and the prepare, upload and cancel requests.
+        return new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            ConnectTimeout = TimeSpan.FromSeconds(4),
+            SslOptions = new SslClientAuthenticationOptions
+            {
+                RemoteCertificateValidationCallback = (_, remote, _, _) => MatchesPeerCertificate(fingerprint, remote),
+                ClientCertificates = new X509CertificateCollection { cert },
+                LocalCertificateSelectionCallback = (_, _, _, _, _) => cert,
+            },
+        }) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    static string SendFailureReason(Exception error) => error switch
+    {
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } => L.T("ls.err.identity"),
+        HttpRequestException { StatusCode: null } or IOException => L.T("ls.err.unreachable"),
+        _ => error.Message,
+    };
 
     /// <summary>An exception and its inner ones, for the log (.NET's outer HTTP message alone says nothing).</summary>
     static string Describe(Exception e)

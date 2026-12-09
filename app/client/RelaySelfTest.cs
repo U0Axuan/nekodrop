@@ -10,6 +10,13 @@ internal static class RelaySelfTest
         var folder = Directory.CreateTempSubdirectory("nekodrop-relay-");
         try
         {
+            var localSend = new RelayEnd(RelayEnd.LocalSend, "ls:fixture", "LocalSend fixture");
+            var airDrop = new RelayEnd(RelayEnd.AirDrop, "AirDrop fixture", "AirDrop fixture");
+            var settings = new Settings { LocalSendOn = true, Discoverable = true };
+            if (Relay.Blocker(new(localSend, airDrop), settings) != L.T("relay.localSendSource") ||
+                Relay.Blocker(new(airDrop, localSend), settings) != "")
+                throw new InvalidOperationException("LocalSend can be a relay destination but cannot authorize an incoming relay");
+
             var still = Path.Combine(folder.FullName, "photo.jpg");
             var video = Path.Combine(folder.FullName, "photo.mp4");
             File.WriteAllBytes(still, [1]);
