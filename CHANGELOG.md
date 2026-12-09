@@ -10,6 +10,12 @@
 
 - **LocalSend 自动接收与中继**：LocalSend 发送请求需手动确认，除非启用全局「所有人」自动接收。设备显示名称无法授权自动接收，LocalSend 设备仍可作为中继目标。 / **LocalSend automatic acceptance and relay**: LocalSend requests require confirmation unless global automatic acceptance for everyone is enabled. Display names can no longer authorize automatic acceptance. LocalSend devices can still be relay destinations, but cannot trigger automatic relay as sources.
 
+## v2.9.4 (Preview / 预览版)
+
+**修复 / Fixed**
+- **装了 Hyper-V 或 ZeroTier 等虚拟网卡时，安卓互传能连上电脑**（[#407](https://github.com/zheznanohana/nekodrop/issues/407)，感谢 @s793016 定位原因并给出修复）：以前用了 Hyper-V 外部虚拟交换机时，真正的局域网地址在 vEthernet 上，会被跳过；ZeroTier、Tailscale 这类组网工具的地址反而被告诉手机，手机连不回来。现在优先选网关在同一网段的地址，组网工具的网卡不再参与。 / **Android Share (MTA) reaches the PC with Hyper-V or ZeroTier installed** (#407, thanks @s793016 for finding the cause and the fix): with a Hyper-V external switch the real LAN address sits on vEthernet and was skipped, while the address of an overlay network such as ZeroTier or Tailscale was offered to the phone, which could not connect back. The address whose gateway is on its own subnet now comes first, and overlay adapters are left out.
+- **AirDrop 的虚拟网卡 awdl0 不再抢占局域网组播**（[#411](https://github.com/zheznanohana/nekodrop/pull/411)，感谢 @pedestrian139）：awdl0 以前跃点数是 5，排在所有网卡前面，Bonjour 会跑到它上面，导致 AltServer、iTunes Wi-Fi 同步等局域网发现失灵。现在它的跃点数设为 9999；AirDrop 按网卡直接使用 awdl0，不受影响。 / **AirDrop's awdl0 adapter no longer takes over LAN multicast** (#411, thanks @pedestrian139): its interface metric of 5 put it ahead of every other adapter, so Bonjour bound to it and LAN discovery for AltServer, iTunes Wi-Fi sync and similar tools broke. Its metric is now 9999; AirDrop uses awdl0 directly and is not affected.
+
 ## v2.9.3 (Preview / 预览版)
 
 **新增 / Added**
