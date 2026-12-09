@@ -475,6 +475,7 @@
   "relay.samePair": "La source et la destination doivent être différents dispositifs",
   "relay.needMta": "{0} a besoin d'Android partage sur",
   "relay.needLocalSend": "{0} nécessite LocalSend",
+  "relay.localSendSource": "Les expéditeurs LocalSend ne peuvent pas servir de sources de relais automatique.",
   "relay.needAirDrop": "{0} a besoin de recevoir",
   "relay.noTargetTitle": "{0} n'a pas été trouvée",
   "set.keepMac": "Gardez cette adresse MAC de votre PC en mode concurrentiel",

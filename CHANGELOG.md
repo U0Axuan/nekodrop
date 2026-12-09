@@ -6,6 +6,10 @@
 
 ---
 
+## Unreleased / 未发布
+
+- **LocalSend 自动接收与中继**：LocalSend 发送请求需手动确认，除非启用全局「所有人」自动接收。设备显示名称无法授权自动接收，LocalSend 设备仍可作为中继目标。 / **LocalSend automatic acceptance and relay**: LocalSend requests require confirmation unless global automatic acceptance for everyone is enabled. Display names can no longer authorize automatic acceptance. LocalSend devices can still be relay destinations, but cannot trigger automatic relay as sources.
+
 ## v2.9.3 (Preview / 预览版)
 
 **新增 / Added**

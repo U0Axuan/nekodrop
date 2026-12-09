@@ -690,6 +690,7 @@ public static class L
         ["relay.samePair"] = ("来源和去向不能是同一台设备", "The source and the destination must be different devices"),
         ["relay.needMta"] = ("{0} 需要先打开互传联盟", "{0} needs Android Share turned on"),
         ["relay.needLocalSend"] = ("{0} 需要先打开 LocalSend 互传", "{0} needs LocalSend turned on"),
+        ["relay.localSendSource"] = ("LocalSend 发件人需要手动确认，无法作为自动中继来源。", "LocalSend senders cannot be used as automatic relay sources."),
         ["relay.needAirDrop"] = ("{0} 需要电脑处于「允许接收」", "{0} needs receiving turned on"),
         ["relay.noTargetTitle"] = ("没找到 {0}", "{0} was not found"),
         ["set.keepMac"] = ("同时连 Wi-Fi 时沿用电脑原来的 MAC 地址", "Keep this PC's MAC address in Concurrent mode"),

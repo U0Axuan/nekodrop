@@ -475,6 +475,7 @@
   "relay.samePair": "源と目的地は異なる装置でなければなりません。",
   "relay.needMta": "{0} アンドロイド シェアを起動する必要があります",
   "relay.needLocalSend": "{0} 必要 LocalSend 回転",
+  "relay.localSendSource": "LocalSend の送信元は自動中継の入力に使用できません。",
   "relay.needAirDrop": "{0} 回転する必要がある",
   "relay.noTargetTitle": "{0} 見つかりませんでした。",
   "set.keepMac": "このPCのMACアドレスをコンカルントモードで保持します。",
