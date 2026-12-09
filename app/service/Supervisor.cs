@@ -208,6 +208,7 @@ public sealed partial class Supervisor : IDisposable
             if (Card.Find() is { } target)
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
         }
+        RegisterPowerNotification();
         _ = Task.Run(() => Watchdog(_cts.Token));
     }
 
@@ -468,6 +469,7 @@ public sealed partial class Supervisor : IDisposable
             giveBack |= _cfg.PausedAfterQuit || _quitHandBackEpoch == _wifiEpoch || _stationRetained || _stationModeEpoch == _wifiEpoch;
             _cts.Cancel();
         }
+        UnregisterPowerNotification();
         Stop(why, giveBack);
         FlushLogs();
     }
