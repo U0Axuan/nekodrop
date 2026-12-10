@@ -31,6 +31,7 @@ For what "Concurrent" and "On demand" mean, see [Modes](Modes-Concurrent-vs-On-D
 | AX201 (Meteor Lake, `8086:7E40`, HR2) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, added in v2.7.10 ([#331](https://github.com/zheznanohana/nekodrop/issues/331)) |
 | AX211 (Meteor Lake, `8086:7E40`) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, added in v2.5.10 ([#246](https://github.com/zheznanohana/nekodrop/pull/246)); two-way AirDrop with an iPhone in Concurrent on one tested PC, On demand untested. PC → iPhone is about 0.3 MB/s while the iPhone is on Wi-Fi off channel 149 ([#245](https://github.com/zheznanohana/nekodrop/issues/245)) |
 | BE200 (Wi-Fi 7, `8086:272B`) | **On demand only** | — | 🧪 Experimental. Concurrent crashes its firmware, so until that's fixed, choosing Concurrent runs on demand ([#153](https://github.com/zheznanohana/nekodrop/issues/153)) |
+| AX211 (Lunar Lake, `8086:A840`, subsystem `009x`) | Concurrent / On demand | ✅ Yes | 🧪 Experimental, since v2.8.7 ([#383](https://github.com/zheznanohana/nekodrop/issues/383)) |
 | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Concurrent (experimental) / On demand | ✅ Yes | 🧪 Experimental and slow: sending about 2–4 MB/s, receiving up to about 8 MB/s. In Concurrent, large files from an iPhone can stall, so use On demand for those; reconnecting to Wi-Fi restarts the firmware, which takes about 13–25 seconds. BE211 on the same ID is not supported |
 
 ### MediaTek / AMD
@@ -48,7 +49,7 @@ For what "Concurrent" and "On demand" mean, see [Modes](Modes-Concurrent-vs-On-D
 | Card | Radio driver | Modes | Status |
 |---|---|---|---|
 | RTL8852CE | `nekodrop-radio-rtl` (based on winawdl / devourer) | **On demand only** | ✅ Two-way AirDrop user-tested, peak about 24.5 MB/s ([#61](https://github.com/zheznanohana/nekodrop/issues/61)) |
-| RTL8852BE | `nekodrop-radio-rtl` (based on winawdl / devourer) | **On demand only** | 🧪 Experimental (bring-up & RXQ/RPQ DMA verified on `10EC:B852`; awaiting Apple-peer AirDrop verification) |
+| RTL8852BE | `nekodrop-radio-rtl` (based on winawdl / devourer) | **On demand only** | 🧪 Experimental, both ways since v2.8.1; on one `10EC:B852` PC with an iPhone: about 32 MB/s receiving, 36–40 MB/s sending ([#350](https://github.com/zheznanohana/nekodrop/pull/350)). The card's own Bluetooth pauses while a transfer runs |
 | RTL8922AE (`10EC:8922`) | `nekodrop-radio-rtw89` (Linux `rtw89` port) | **On demand only** | 🧪 Experimental, two-way AirDrop tested with an iPhone: sending about 22–27 MB/s, receiving about 33 MB/s. See the [RTL8922AE guide](https://github.com/zheznanohana/nekodrop/blob/main/docs/RTL8922AE.md). |
 
 ## What the table terms mean

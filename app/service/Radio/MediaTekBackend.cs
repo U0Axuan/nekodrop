@@ -35,7 +35,7 @@ public sealed class Mt7902Chip : IChipModule
     public ChipKind Kind => ChipKind.Mt7902;
     public RadioVendor Vendor => RadioVendor.MediaTek;
     public string ExeName => "nekodrop-radio-mt.exe";
-    public ChipTraits Traits { get; } = new();
+    public ChipTraits Traits { get; } = new() { SingleStream = true };
     public RadioOptions Supported(AdapterProfile profile) => MediaTekBackend.Options(profile);
 }
 
@@ -109,7 +109,7 @@ public sealed class Mt792xChip : IChipModule
     public RadioVendor Vendor => RadioVendor.MediaTek;
     public string ExeName => "nekodrop-radio-mtk.exe";
     // Orderly WFDMA and firmware power-down before the card goes back (#54, #72).
-    public ChipTraits Traits { get; } = new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true };
+    public ChipTraits Traits { get; } = new() { Stop = RadioStop.QuitCheckExit, SlowScan = true, FinishScanBeforeStop = true };
     public RadioOptions Supported(AdapterProfile profile) => MediaTekBackend.Options(profile);
     public bool TakesHe80(RadioStart s) => s.HighThroughput;
 }

@@ -69,9 +69,10 @@ public sealed class MtaEngine : IShareProtocol
 
     readonly object _lock = new();
     string _deviceName = Environment.MachineName;
-    string _saveFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    string _saveFolder = ReceiveFolders.Default;
     bool _enabled;
     bool _discoverable = true;
+    bool _preserveTimestamps = true;
     bool _looking;
     bool _radioYield;
     bool _disposed;
@@ -148,6 +149,7 @@ public sealed class MtaEngine : IShareProtocol
             if (_disposed) return;
             _deviceName = string.IsNullOrWhiteSpace(s.DeviceName) ? Environment.MachineName : s.DeviceName.Trim();
             _saveFolder = s.SaveFolder;
+            _preserveTimestamps = s.PreserveTimestamps;
             var wasAdv = _enabled && _discoverable && !_radioYield;
             var wasScan = _enabled && _looking && !_radioYield;
             _enabled = s.MtaOn;
@@ -242,7 +244,7 @@ public sealed class MtaEngine : IShareProtocol
         }
         if (peer.ReceiveOnly)
         {
-            Say($"send {id} refused: {peer.Name} is an MTA v1 device, which cannot receive yet");
+            Say($"send {id} refused: {peer.Name} is an MTA v1 device, which is not supported yet");
             Emit(new JsonObject { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "mta_v1_receive_only" });
             return;
         }
@@ -447,7 +449,8 @@ public sealed class MtaEngine : IShareProtocol
     /// MTA v1 (#221). Its advertisement names only service 3331; the identity lives
     /// behind a GATT read (characteristic 0x9954, JSON with a "mac"), so a v1 phone
     /// never shows up from advertisements alone. Probe one address at a time and add
-    /// it to the radar like a v2 peer, marked receive-only: there is no v1 send path.
+    /// it to the radar like a v2 peer, marked unsupported: there is no v1 send path, and
+    /// the PC advertises v2 only, so these phones do not see it either.
     /// </summary>
     async Task ProbeV1Async(ulong address, short rssi, string? localName)
     {
@@ -465,6 +468,16 @@ public sealed class MtaEngine : IShareProtocol
         {
             using var dev = await BluetoothLEDevice.FromBluetoothAddressAsync(address);
             if (dev is null) { Say($"v1 probe {id}: no device"); return; }
+            // ColorOS / OnePlus (MTA v2) phones advertise both 0x3333 (v2) and 0x3331 (v1).
+            // If the device exposes GATT 0x9999 (MTA v2), do not emit a duplicate receive-only v1 peer.
+            if (_peers.Values.Any(p => !p.ReceiveOnly && p.Address == address))
+                return;
+            var v2Svc = await dev.GetGattServicesForUuidAsync(UuidSvc9999, BluetoothCacheMode.Uncached);
+            if (v2Svc.Status == GattCommunicationStatus.Success && v2Svc.Services.Count > 0)
+            {
+                Say($"v1 probe {id}: device also exposes GATT 0x9999 (MTA v2), skipping duplicate v1 peer");
+                return;
+            }
             var svc = await dev.GetGattServicesForUuidAsync(UuidSvcV1, BluetoothCacheMode.Uncached);
             if (svc.Status != GattCommunicationStatus.Success || svc.Services.Count == 0)
             {
@@ -494,8 +507,8 @@ public sealed class MtaEngine : IShareProtocol
             string peerId = PeerPrefix + "v1:" + key;
             // The scan response's LocalName is what the phone calls itself; dev.Name is
             // the fallback and "Android" the last resort.
-            string name = !string.IsNullOrWhiteSpace(localName) ? localName
-                        : !string.IsNullOrWhiteSpace(dev.Name) ? dev.Name : "Android";
+            string name = PlainName(!string.IsNullOrWhiteSpace(localName) ? localName
+                        : !string.IsNullOrWhiteSpace(dev.Name) ? dev.Name : "Android");
             bool changed = false;
             var peer = _peers.AddOrUpdate(
                 peerId,
@@ -528,6 +541,27 @@ public sealed class MtaEngine : IShareProtocol
             Say($"v1 peer {peer.Name} ({key}), {mac}");
         }
         catch (Exception e) { Say($"v1 probe {id}: {e.GetType().Name}: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// While a phone is visible to Quick Share, its Bluetooth name is Quick Share's
+    /// endpoint record in base64 (#394: "I1hNSlf8n14AAAA..."). Returns the name inside it,
+    /// or the text unchanged when it is an ordinary name.
+    /// </summary>
+    internal static string PlainName(string name)
+    {
+        // version, endpoint id (4), service hash (3), 7 reserved, info length; then the
+        // info: flags, 16 bytes of salt and key, name length, name.
+        const int info = 16, nameAt = info + 18;
+        if (name.Length < 46) return name;
+        var b64 = name.Replace('-', '+').Replace('_', '/').TrimEnd('=');
+        var raw = new byte[name.Length];
+        if (!Convert.TryFromBase64String(b64.PadRight((b64.Length + 3) / 4 * 4, '='), raw, out var n) ||
+            n <= nameAt || raw[5] != 0xFC || raw[6] != 0x9F || raw[7] != 0x5E) return name;
+        int length = raw[nameAt - 1];
+        if (length == 0 || nameAt + length > n) return name;
+        var plain = Encoding.UTF8.GetString(raw, nameAt, length).Trim();
+        return plain.Length == 0 || plain.Any(c => char.IsControl(c) || c == '\uFFFD') ? name : plain;
     }
 
     /// <summary>Keeps a v1 peer alive while its advertisement keeps arriving.</summary>
@@ -584,6 +618,14 @@ public sealed class MtaEngine : IShareProtocol
     }
 
     // ========================================================= BLE Receive
+
+    /// <summary>
+    /// OPPO Share reads the BLE name in our scan response as 6 characters of ID, one of
+    /// type and then the name to show, and drops anything shorter than 8 (#389). Windows
+    /// always puts the computer name there, so only renaming the PC helps.
+    /// </summary>
+    const int MinNameLength = 8;
+    internal static bool NameTooShort(string computerName) => computerName.Length < MinNameLength;
 
     async Task StartReceiverAsync()
     {
@@ -693,6 +735,8 @@ public sealed class MtaEngine : IShareProtocol
             g8881.StartAdvertising(new GattServiceProviderAdvertisingParameters { IsConnectable = true, IsDiscoverable = true });
             await Task.Delay(300);
             Say($"BLE v2 receiver advertising (8881={g8881.AdvertisementStatus}, 9999={g9999.AdvertisementStatus})");
+            if (NameTooShort(Environment.MachineName))
+                Say($"the computer name has {Environment.MachineName.Length} characters; OPPO / OnePlus / realme phones ignore names under {MinNameLength} (#389)");
         }
         catch (Exception e)
         {
@@ -1110,8 +1154,9 @@ public sealed class MtaEngine : IShareProtocol
                 }
 
                 var savedNames = new JsonArray();
+                var rxTimes = new Dictionary<string, FileTimestampSet>(StringComparer.OrdinalIgnoreCase);
                 await using var src = await resp.Content.ReadAsStreamAsync(ct);
-                var (streamSaved, prefixBytes) = await TryStreamUnpackStoredZipAsync(src, saveDir, n => { doneBytes += n; ReportRx(); }, ct);
+                var (streamSaved, prefixBytes) = await TryStreamUnpackStoredZipAsync(src, saveDir, n => { doneBytes += n; ReportRx(); }, ct, rxTimes);
                 if (streamSaved is not null)
                 {
                     foreach (var name in streamSaved) savedNames.Add(name);
@@ -1147,8 +1192,11 @@ public sealed class MtaEngine : IShareProtocol
                         {
                             if (string.IsNullOrEmpty(entry.Name)) continue;
                             await using var es = entry.Open();
-                            savedNames.Add(await SaveZipEntryAsync(saveDir, entry.Name, entry.Length,
-                                dst => es.CopyToAsync(dst, 1024 * 1024, ct), ct));
+                            var savedName = await SaveZipEntryAsync(saveDir, entry.Name, entry.Length,
+                                dst => es.CopyToAsync(dst, 1024 * 1024, ct), ct);
+                            savedNames.Add(savedName);
+                            var ts = FileTimestamps.FromZipArchiveEntry(entry);
+                            if (ts.HasAny) rxTimes[savedName] = ts;
                         }
                     }
                 }
@@ -1161,14 +1209,23 @@ public sealed class MtaEngine : IShareProtocol
                 }
                 catch (Exception) { }
 
-                Emit(new JsonObject
+                bool preserveTs;
+                lock (_lock) preserveTs = _preserveTimestamps;
+                var storedEv = new JsonObject
                 {
                     ["event"] = "stored",
                     ["id"] = session.Id,
                     ["folder"] = saveDir,
                     ["names"] = savedNames,
                     ["protocol"] = "mta2",
-                });
+                };
+                if (preserveTs && rxTimes.Count > 0)
+                {
+                    var timesJson = new JsonObject();
+                    foreach (var (name, ts) in rxTimes) timesJson[name] = ts.ToJson();
+                    storedEv["times"] = timesJson;
+                }
+                Emit(storedEv);
                 Say($"rx complete from {session.PeerName}: {savedNames.Count} file(s), {doneBytes} bytes");
             }
             finally { ArrayPool<byte>.Shared.Return(buf); }
@@ -1223,13 +1280,18 @@ public sealed class MtaEngine : IShareProtocol
         if (fileInfos.Count == 0 || fileInfos.Any(f => !f.Exists))
             throw new FileNotFoundException("not_a_file");
 
+        bool preserveTs;
+        string ourName;
+        lock (_lock)
+        {
+            ourName = _deviceName;
+            preserveTs = _preserveTimestamps;
+        }
         // Precompute Slicing-by-8 CRC32 & ZIP_STORED layout in parallel with BLE connect & user Accept!
-        var zipPlanTask = Task.Run(() => ZipStoredPlan.Build(fileInfos, ct), ct);
+        var zipPlanTask = Task.Run(() => ZipStoredPlan.Build(fileInfos, ct, preserveTs), ct);
         long totalPayloadBytes = fileInfos.Sum(f => f.Length);
         var mimeType = ComputeMimeType(fileInfos);
         var taskId = Guid.NewGuid().ToString("N");
-        string ourName;
-        lock (_lock) ourName = _deviceName;
 
         using var bleDev = await BluetoothLEDevice.FromBluetoothAddressAsync(peer.Address)
             ?? throw new IOException(L.T("mta.err.bleConnect"));
@@ -1715,43 +1777,8 @@ public sealed class MtaEngine : IShareProtocol
         return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168);
     }
 
-    static string? PickLocalIpv4(string? peerHint)
-    {
-        var candidates = new List<(IPAddress Addr, IPAddress Mask, bool Prefer)>();
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-        {
-            if (nic.OperationalStatus != OperationalStatus.Up) continue;
-            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
-            var desc = nic.Description;
-            if (desc.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("VMware", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("VirtualBox", StringComparison.OrdinalIgnoreCase) ||
-                desc.Contains("WSL", StringComparison.OrdinalIgnoreCase)) continue;
-            var hasGw = nic.GetIPProperties().GatewayAddresses.Any(g =>
-                g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
-            foreach (var ua in nic.GetIPProperties().UnicastAddresses)
-            {
-                if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-                var b = ua.Address.GetAddressBytes();
-                if (b[0] == 169 && b[1] == 254) continue;
-                if (!IsPrivateIpv4(ua.Address.ToString())) continue;
-                candidates.Add((ua.Address, ua.IPv4Mask, hasGw || nic.Name == "nekodrop"));
-            }
-        }
-        if (peerHint is not null && IPAddress.TryParse(peerHint, out var peerIp))
-        {
-            var pb = peerIp.GetAddressBytes();
-            foreach (var (addr, mask, _) in candidates.OrderByDescending(x => x.Prefer))
-            {
-                var ab = addr.GetAddressBytes();
-                var mb = mask.GetAddressBytes();
-                if ((ab[0] & mb[0]) == (pb[0] & mb[0]) && (ab[1] & mb[1]) == (pb[1] & mb[1]) &&
-                    (ab[2] & mb[2]) == (pb[2] & mb[2]) && (ab[3] & mb[3]) == (pb[3] & mb[3]))
-                    return addr.ToString();
-            }
-        }
-        return candidates.OrderByDescending(x => x.Prefer).FirstOrDefault().Addr?.ToString();
-    }
+    // Hyper-V external switches and overlay VPNs are handled there (#407).
+    static string? PickLocalIpv4(string? peerHint) => LanAddress.PickIpv4(peerHint);
 
     static async ValueTask<Stream> FastConnectCallback(SocketsHttpConnectionContext ctx, CancellationToken ct)
     {
@@ -1962,7 +1989,8 @@ public sealed class MtaEngine : IShareProtocol
     /// uses compression/data-descriptors so the caller falls back cleanly to temp-file ZipFile extraction.
     /// </summary>
     internal static async Task<(List<string>? Saved, byte[] Prefix)> TryStreamUnpackStoredZipAsync(
-        Stream src, string saveDir, Action<long> onBytes, CancellationToken ct)
+        Stream src, string saveDir, Action<long> onBytes, CancellationToken ct,
+        Dictionary<string, FileTimestampSet>? timestamps = null)
     {
         var hdr = new byte[30];
         int got = await ReadExactOrPartialAsync(src, hdr, ct);
@@ -1982,6 +2010,8 @@ public sealed class MtaEngine : IShareProtocol
             onBytes(30);
             while (true)
             {
+                ushort dosTime = BitConverter.ToUInt16(hdr, 10);
+                ushort dosDate = BitConverter.ToUInt16(hdr, 12);
                 uint comp32 = BitConverter.ToUInt32(hdr, 18);
                 uint uncomp32 = BitConverter.ToUInt32(hdr, 22);
                 ushort nameLen = BitConverter.ToUInt16(hdr, 26);
@@ -1996,9 +2026,10 @@ public sealed class MtaEngine : IShareProtocol
                 }
 
                 long entrySize = uncomp32;
+                byte[] extra = [];
                 if (extraLen > 0)
                 {
-                    var extra = new byte[extraLen];
+                    extra = new byte[extraLen];
                     if (await ReadExactOrPartialAsync(src, extra, ct) != extraLen)
                         throw new EndOfStreamException("Truncated ZIP extra field");
                     onBytes(extraLen);
@@ -2006,6 +2037,7 @@ public sealed class MtaEngine : IShareProtocol
                         entrySize = ParseZip64UncompressedSize(extra);
                 }
 
+                var entryTimes = FileTimestamps.ParseZipHeaderTimestamps(dosTime, dosDate, extra);
                 var rawName = Encoding.UTF8.GetString(nameBytes);
                 bool isDir = rawName.EndsWith('/') || rawName.EndsWith('\\');
                 async Task CopyEntryAsync(Stream output)
@@ -2022,7 +2054,11 @@ public sealed class MtaEngine : IShareProtocol
                     }
                 }
                 if (!isDir && !string.IsNullOrEmpty(rawName))
-                    saved.Add(await SaveZipEntryAsync(saveDir, rawName, entrySize, CopyEntryAsync, ct));
+                {
+                    var savedName = await SaveZipEntryAsync(saveDir, rawName, entrySize, CopyEntryAsync, ct);
+                    saved.Add(savedName);
+                    if (entryTimes.HasAny && timestamps is not null) timestamps[savedName] = entryTimes;
+                }
                 else
                     await CopyEntryAsync(Stream.Null);
 
@@ -2082,9 +2118,9 @@ public sealed class MtaEngine : IShareProtocol
     }
 
     // Zero-temp-file streaming ZIP_STORED writer (100% compatible with Java ZipInputStream & ZIP64)
-    sealed class ZipStoredPlan
+    internal sealed class ZipStoredPlan
     {
-        sealed record Entry(FileInfo File, byte[] NameUtf8, uint Crc32, long Length, long LocalOffset, bool NeedZip64);
+        sealed record Entry(FileInfo File, byte[] NameUtf8, uint Crc32, long Length, long LocalOffset, bool NeedZip64, bool PreserveTimestamps);
 
         readonly List<Entry> _entries;
         readonly long _cdOffset;
@@ -2101,10 +2137,11 @@ public sealed class MtaEngine : IShareProtocol
             TotalZipSize = totalZipSize;
         }
 
-        public static ZipStoredPlan Build(List<FileInfo> files, CancellationToken ct)
+        public static ZipStoredPlan Build(List<FileInfo> files, CancellationToken ct, bool preserveTimestamps = true)
         {
             var entries = new List<Entry>(files.Count);
             long offset = 0;
+            int ntfsExtra = preserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0;
             foreach (var f in files)
             {
                 ct.ThrowIfCancellationRequested();
@@ -2112,13 +2149,13 @@ public sealed class MtaEngine : IShareProtocol
                 var len = f.Length;
                 var crc = ComputeCrc32(f.FullName, ct);
                 bool need64 = len >= 0xFFFFFFFFL || offset >= 0xFFFFFFFFL;
-                entries.Add(new Entry(f, nameBytes, crc, len, offset, need64));
-                offset += 30 + nameBytes.Length + (need64 ? 20 : 0) + len;
+                entries.Add(new Entry(f, nameBytes, crc, len, offset, need64, preserveTimestamps));
+                offset += 30 + nameBytes.Length + (need64 ? 20 : 0) + ntfsExtra + len;
             }
             long cdOffset = offset;
             long cdSize = 0;
             foreach (var e in entries)
-                cdSize += 46 + e.NameUtf8.Length + (e.NeedZip64 ? 28 : 0);
+                cdSize += 46 + e.NameUtf8.Length + (e.NeedZip64 ? 28 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0);
             bool needZip64Eocd = cdOffset >= 0xFFFFFFFFL || cdSize >= 0xFFFFFFFFL || entries.Count >= 0xFFFF;
             long total = cdOffset + cdSize + (needZip64Eocd ? 56 + 20 : 0) + 22;
             return new ZipStoredPlan(entries, cdOffset, cdSize, needZip64Eocd, total);
@@ -2178,19 +2215,23 @@ public sealed class MtaEngine : IShareProtocol
 
         static async Task WriteLocalHeaderAsync(Stream dst, Entry e, CancellationToken ct)
         {
-            using var ms = new MemoryStream(64 + e.NameUtf8.Length);
+            var (dosTime, dosDate) = e.PreserveTimestamps
+                ? FileTimestamps.ToDosDateTime(e.File.LastWriteTime)
+                : ((ushort)0, (ushort)0x0021);
+            ushort extraBytes = (ushort)((e.NeedZip64 ? 20 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0));
+            using var ms = new MemoryStream(100 + e.NameUtf8.Length);
             using var bw = new BinaryWriter(ms);
             bw.Write(0x04034b50u);
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)0x0800); // UTF-8
             bw.Write((ushort)0);      // STORED
-            bw.Write((ushort)0);      // time
-            bw.Write((ushort)0x0021); // date
+            bw.Write(dosTime);
+            bw.Write(dosDate);
             bw.Write(e.Crc32);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write((ushort)e.NameUtf8.Length);
-            bw.Write((ushort)(e.NeedZip64 ? 20 : 0));
+            bw.Write(extraBytes);
             bw.Write(e.NameUtf8);
             if (e.NeedZip64)
             {
@@ -2199,26 +2240,31 @@ public sealed class MtaEngine : IShareProtocol
                 bw.Write((ulong)e.Length);
                 bw.Write((ulong)e.Length);
             }
+            if (e.PreserveTimestamps) FileTimestamps.WriteZipNtfsExtraField(bw, e.File);
             bw.Flush();
             await dst.WriteAsync(ms.ToArray(), ct);
         }
 
         static async Task WriteCentralHeaderAsync(Stream dst, Entry e, CancellationToken ct)
         {
-            using var ms = new MemoryStream(80 + e.NameUtf8.Length);
+            var (dosTime, dosDate) = e.PreserveTimestamps
+                ? FileTimestamps.ToDosDateTime(e.File.LastWriteTime)
+                : ((ushort)0, (ushort)0x0021);
+            ushort extraBytes = (ushort)((e.NeedZip64 ? 28 : 0) + (e.PreserveTimestamps ? FileTimestamps.ZipNtfsExtraTotalBytes : 0));
+            using var ms = new MemoryStream(116 + e.NameUtf8.Length);
             using var bw = new BinaryWriter(ms);
             bw.Write(0x02014b50u);
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)(e.NeedZip64 ? 45 : 20));
             bw.Write((ushort)0x0800);
             bw.Write((ushort)0);
-            bw.Write((ushort)0);
-            bw.Write((ushort)0x0021);
+            bw.Write(dosTime);
+            bw.Write(dosDate);
             bw.Write(e.Crc32);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write(e.NeedZip64 ? 0xFFFFFFFFu : (uint)e.Length);
             bw.Write((ushort)e.NameUtf8.Length);
-            bw.Write((ushort)(e.NeedZip64 ? 28 : 0));
+            bw.Write(extraBytes);
             bw.Write((ushort)0);
             bw.Write((ushort)0);
             bw.Write((ushort)0);
@@ -2233,6 +2279,7 @@ public sealed class MtaEngine : IShareProtocol
                 bw.Write((ulong)e.Length);
                 bw.Write((ulong)e.LocalOffset);
             }
+            if (e.PreserveTimestamps) FileTimestamps.WriteZipNtfsExtraField(bw, e.File);
             bw.Flush();
             await dst.WriteAsync(ms.ToArray(), ct);
         }

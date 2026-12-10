@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **공식 다운로드 주의사항**: NekoDrop의 **유일한 공식 다운로드 경로**는 이 저장소의 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)입니다. NekoDrop에는 **별도의 공식 웹사이트가 없습니다**. `neko-drop.com` 같은 제3자 사이트는 본 프로젝트와 무관한 무단 사칭 사이트이므로 **절대 다운로드하거나 실행하지 마세요**.
+> **바이러스 / 악성코드 경고**: NekoDrop의 **유일한 공식 다운로드 경로**는 이 저장소의 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)이며 **별도의 공식 웹사이트는 없습니다**. **`neko-drop.com`은 악성코드(트로이 목마)를 유포하는 가짜 사이트입니다**(67 MB `NekoDrop.v0.1.1.zip`을 유포하며 SmartScreen 우회 및 관리자 권한 허용을 유도함). **절대 다운로드하거나 실행하지 마세요!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="실기기 데모: 내장 Intel AX201로 Wi-Fi 연결을 유지하며 iPhone과 Windows 11 간 네이티브 AirDrop 양방향 전송">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (네이티브 AWDL) | iPhone · iPad · Mac | ✅ 네이티브 | Apple AirDrop 목록에 바로 표시, 실측 양방향 **53 MB/s**; **연락처만** 모드(Apple ID 로그인 또는 Mac 인증서 가져오기) 및 iOS / iPadOS 26.x 지원 |
 | **Android 상호 전송 연합** (MTA v2, 실험적) | 검증 완료: OPPO · OnePlus · realme; vivo · Honor 미검증 | ✅ 네이티브 | 동일 Wi-Fi LAN에서 BLE 레이더 자동 탐색 및 고속 양방향 전송, 개인정보 마스킹 BLE 진단 스캐너 내장(기본 꺼짐) |
-| **Xiaomi Share** (HyperOS / MIUI, 실험적) | Xiaomi, Redmi, HyperOS / MIUI | ✅ 기본 내장 | NekoDrop에서 QR로 Xiaomi 계정에 최초 1회 로그인하면, 이후 동일 LAN에서 네이티브 Lyra / mDNS 자동 탐색으로 PC → 스마트폰 직접 전송 가능(매번 QR, ADB, Xiaomi PC Manager 불필요). Xiaomi 12S Ultra 및 17 Pro Max에서 `MiPcContinuity` 중지 상태로 검증 완료(SHA-256 일치). QR 수신도 계속 지원하며, 스마트폰 → PC 무의존 수신은 HyperOS의 Wi-Fi Direct 요구 사항으로 제한됨 |
+| **Xiaomi Share** (HyperOS / MIUI, 실험적) | Xiaomi, Redmi, HyperOS / MIUI | ✅ 기본 내장 | NekoDrop에서 QR로 Xiaomi 계정에 최초 1회 로그인하면, 이후 동일 LAN의 네이티브 Lyra / mDNS로 PC ↔ 스마트폰 양방향 전송이 가능합니다(매번 QR, ADB, Xiaomi PC Manager 불필요). 실기기 검증: PC → 스마트폰은 Xiaomi 12S Ultra 및 17 Pro Max, 스마트폰 → PC는 Xiaomi 12S Ultra 및 17 Pro Max. 구형 기기용 QR 수신도 계속 지원합니다 |
 | **Google Quick Share** (실험적) | Pixel · Samsung · 기타 Quick Share 내장 Android | ✅ 네이티브 | 동일 LAN 양방향 전송(수신 전 양쪽 인증 코드 확인). 스마트폰 공개 범위를 '모든 사용자'로 설정 필요. Wi-Fi Direct 및 연락처 모드는 미지원(기본 꺼짐, [#128](../../../../issues/128)에서 기기 제보 환영) |
 | **Huawei Share** (실험적) | Huawei · HarmonyOS 스마트폰/태블릿 | ✅ 네이티브 | 동일 LAN 양방향 전송(첫 전송 시 '모두에게 공개' 필요). [anDrop](https://github.com/TakeruF/androp)의 Huawei Share 구현(GPL-3.0) 기반이며 Windows 실기기 검증 미완료(기본 꺼짐) |
 | **LocalSend** (v2, 실험적) | Android · iOS · macOS · Windows · Linux | 상대에 LocalSend 필요 | 상호 TLS 클라이언트 인증서를 지원하는 범용 LAN 폴백, AirDrop과 동일한 레이더 및 전송 UI 공유(기본 꺼짐) |
@@ -93,17 +93,18 @@ Intel AX211(`v2.4.1+`, AX210 계열 A-MPDU 수정 이후): PC → iPhone 커뮤�
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201(일반 Qu/QuZ CNVi, 예: `43F0`) · AX211(표준) | 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203(Arrow Lake) · AX411 / Killer AX1690 · 9560 · 9462 | 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | 희귀 AX201 SoF/HR2 변종([참고](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>수동 ch 149 / 20 MHz 필요</sub> |
+| **Intel** | `iwxradio` | 희귀 AX201 SoF/HR2 변종([참고](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>ch 149에서 자동으로 20 MHz 사용</sub> |
 | **Intel** | `iwxradio` | AX211(Meteor Lake CNVi, `8086:7E40`, Ma) | 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>단일 카드 테스트, ch 149 외 저속</sub> |
 | **Intel** | `iwxradio` | BE201(Wi-Fi 7, CNVi, `8086:A840`) | 동시(실험적) / 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>동시 수신 정지, 재연결 시 FW 재시작</sub> |
-| **Intel** | `iwxradio` | BE200(Wi-Fi 7, MLD, `8086:272B`) | 온디맨드(동시 연결 비활성) | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>실기기 미검증</sub> |
+| **Intel** | `iwxradio` | BE200(Wi-Fi 7, MLD, `8086:272B`) | 온디맨드(동시 연결 비활성) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>양방향 동작, 대용량 수신은 중단됨</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 동시 Wi-Fi / 온디맨드 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738(`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>실험적, 카드 1개로 검증</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 동시 Wi-Fi(실험적) / 온디맨드 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 온디맨드 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>실기기 미검증</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>양방향 동작, 전송 약 0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | 온디맨드 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE(`10EC:8922`, Wi-Fi 7)](../RTL8922AE.md) | 온디맨드 전용 | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>실측 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE(`10EC:B852` / `B85B`) | 온디맨드 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA 검증, Apple 미검증</sub> |
+| **Realtek** | `devourer` | RTL8852BE(`10EC:B852` / `B85B`) | 온디맨드 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>PC 1대 실측, 양방향 32–40 MB/s</sub> |
 | 기타 | — | Qualcomm, Broadcom, Intel BE211, 구형 Intel 9260 / 9560(8–9세대), USB 어댑터 | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **승급 및 강등:** 실기기 진단 보고서와 기준 속도 측정 기록을 제출하면 티어가 승급되며(Bronze → Silver → Gold → Platinum → Diamond), 심각한 회귀가 장기간 방치되면 강등될 수 있습니다.
@@ -201,7 +202,12 @@ UI 번역(중국어 번체, 일본어, 한국어, 프랑스어, 스페인어, �
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); 번들된 서드파티 구성 요소는 각 라이선스를 따릅니다([세부 정보](../CREDITS.md#license)).
 
-nekodrop은 독립 오픈소스 프로젝트로 Apple, Google, Huawei, Intel, MediaTek, Realtek 및 각 스마트폰 제조사와 제휴하거나 승인받지 않았습니다. AirDrop, iPhone, iPad, Mac은 Apple Inc.의 상표이며 Intel은 Intel Corporation의 상표, Quick Share 및 Huawei Share 등은 각 권리자의 상표입니다. nekodrop은 실행 중 사용자 모드 프록시를 통해 Wi-Fi 어댑터를 일시적으로 제어하는 실험적 소프트웨어로 보증 없이 있는 그대로 제공됩니다.
+### 면책 조항
+
+- **독립 프로젝트 및 상표 고지**: nekodrop은 독립 오픈소스 프로젝트이며 Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek 또는 기타 기기·칩셋 제조사와 제휴·후원·공식 승인 관계가 없습니다. AirDrop, iPhone, iPad, Mac은 Apple Inc.의 상표이며, Windows는 Microsoft Corporation, Intel은 Intel Corporation의 상표입니다. Quick Share, Huawei Share, Xiaomi Share, LocalSend 등 기타 명칭은 각 권리자에게 귀속되며 호환성 설명 목적으로만 표기됩니다.
+- **상호운용성 및 법규 준수**: 본 프로젝트는 공개된 오픈소스 드라이버, 공개 프로토콜 자료 및 상호운용성 연구만을 기반으로 제작되었으며 비밀유지계약(NDA) 대상 비공개 코드나 내부 문서를 포함하지 않습니다. 사용자는 거주 지역의 전파법·네트워크 보안 관련 법령을 준수할 책임이 있습니다.
+- **선택적 계정, 플러그인 및 배포 경로**: '연락처만' 등 선택적 로그인 기능은 사용자가 직접 활성화하여 로컬 기기에서 공식 서비스로 직접 연결하며, 본 프로젝트는 계정 자격 증명이나 전송 파일을 수집·저장·중계하지 않습니다. 서드파티 플러그인·테마 및 본 저장소의 공식 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 외부에서 배포된 모든 파일은 각 배포자의 책임이며 본 프로젝트와 무관합니다.
+- **무보증**: nekodrop은 실행 중 사용자 모드 프록시를 통해 Wi-Fi 어댑터를 일시적으로 제어하는 실험적 소프트웨어이며, GPL-2.0에 따라 어떠한 보증도 없이 '있는 그대로(AS IS)' 제공됩니다. 사용으로 인한 네트워크 끊김, 시스템 오류, 데이터 손실 또는 호환성 문제의 책임은 사용자 본인에게 있습니다.
 
 ## Star 추이
 

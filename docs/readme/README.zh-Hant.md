@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **官方下載防偽提示**：本專案**唯一官方下載管道**為本倉庫的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)。NekoDrop **沒有任何獨立官網**，`neko-drop.com` 等第三方「官網」均為未授權仿冒站點，與本專案無關，**切勿從非 GitHub 官方管道下載或執行任何安裝包**！
+> **高危病毒／木馬警告**：本專案**唯一官方下載管道**為本倉庫的 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases)，**沒有任何獨立官網**。搜尋引擎中出現的 **`neko-drop.com` 是冒牌病毒／木馬網站**（其分發的 67 MB `NekoDrop.v0.1.1.zip` 為惡意投毒包，並誘導繞過 SmartScreen 與授予管理員權限），**絕對不要下載或執行其中的任何檔案**！
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="實機拍攝：iPhone 與 Windows 11 用內建 Intel AX201 網卡雙向收發原生 AirDrop，同時保持 Wi-Fi 連線">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop**（原生 AWDL） | iPhone · iPad · Mac | ✅ 原生免裝 | 直接出現在蘋果 AirDrop 清單，實測雙向 **53 MB/s**；支援「只限聯絡人」（Apple ID / 匯入 Mac 憑證）與 iOS / iPadOS 26.x |
 | **安卓互傳聯盟**（MTA v2，實驗性） | 已實測：OPPO · OnePlus · realme；vivo · 榮耀待實測 | ✅ 原生免裝 | 同區域網路 Wi-Fi 下 BLE 雷達自動探索、雙向高速收發，內建隱私去識別化 BLE 診斷掃描器（預設關閉，可在設定開啟） |
-| **小米互傳**（澎湃 OS / MIUI，實驗性） | 小米、Redmi、澎湃 OS / MIUI | ✅ 手機內建，免裝 App | 首次在 NekoDrop 掃碼登入小米帳號一次；之後同一區域網路內透過原生 Lyra / mDNS 自動探索並由電腦 → 手機直傳，無需每次掃碼、ADB 或小米電腦管家。已在 Xiaomi 12S Ultra 與 17 Pro Max 實機驗證，關閉官方 `MiPcContinuity` 後仍可傳送，手機檔案與電腦 SHA-256 一致。手機 → 電腦免掃碼接收仍受澎湃 OS Wi‑Fi Direct 要求限制；現有掃碼接收繼續保留 |
+| **小米互傳**（澎湃 OS / MIUI，實驗性） | 小米、Redmi、澎湃 OS / MIUI | ✅ 手機內建，免裝 App | 首次在 NekoDrop 掃碼登入小米帳號一次；之後同一區域網路內透過原生 Lyra / mDNS 雙向傳送電腦 ↔ 手機，無需每次掃碼、ADB 或小米電腦管家。實機驗證：電腦 → 手機為 Xiaomi 12S Ultra、17 Pro Max；手機 → 電腦為 Xiaomi 12S Ultra、17 Pro Max。舊裝置仍可使用掃碼接收作為備用方式 |
 | **Google Quick Share**（實驗性） | Pixel · 三星 · 其他內建快速分享的 Android | ✅ 原生免裝 | 同區域網路雙向收發，接收前核對兩端驗證碼；手機端接收範圍需設為「所有人」，暫不支援 Wi-Fi Direct 與聯絡人模式（預設關閉，歡迎在 [#128](../../../../issues/128) 回報機型） |
 | **華為分享 Huawei Share**（實驗性） | 華為 · 鴻蒙手機和平板 | ✅ 原生免裝 | 同區域網路雙向收發，首次傳輸需手機選「所有人可見」；基於 [anDrop](https://github.com/TakeruF/androp) 的華為分享實作（GPL-3.0），尚未在 Windows 上用華為裝置實機驗證（預設關閉） |
 | **LocalSend**（v2，實驗性） | Android · iOS · macOS · Windows · Linux | 需對端安裝 LocalSend | 同區域網路全平台備援，支援雙向 TLS 用戶端憑證，與 AirDrop 共用同一套雷達與傳送介面（預設關閉） |
@@ -93,17 +93,18 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修復後）電腦 → iPhon
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201（常見 Qu/QuZ CNVi，如 `43F0`） · AX211（常規） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203（Arrow Lake） · AX411 / Killer AX1690 · 9560 · 9462 | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | AX201 少見 SoF/HR2 變體（[說明](../AX201-SOF.md)，`7AF0` + `SUBSYS_00748086`） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>需手動開啟 149 頻道 20 MHz</sub> |
+| **Intel** | `iwxradio` | AX201 少見 SoF/HR2 變體（[說明](../AX201-SOF.md)，`7AF0` + `SUBSYS_00748086`） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>149 頻道自動使用 20 MHz</sub> |
 | **Intel** | `iwxradio` | AX211（Meteor Lake CNVi，`8086:7E40`，Ma） | 同時連 Wi-Fi / 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>單機已測，異頻道降速</sub> |
 | **Intel** | `iwxradio` | BE201（Wi-Fi 7，CNVi，`8086:A840`） | 同時連線（實驗性）/ 按需 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>並發大檔卡住、重連重啟韌體</sub> |
-| **Intel** | `iwxradio` | BE200（Wi-Fi 7，MLD，`8086:272B`） | 按需（暫不支援同時連 Wi-Fi） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **Intel** | `iwxradio` | BE200（Wi-Fi 7，MLD，`8086:272B`） | 按需（暫不支援同時連 Wi-Fi） | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>雙向已跑通，接收大檔案會中斷</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同時連 Wi-Fi / 按需 | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738（`14C3:7927` / `6639` / `0738`，Wi-Fi 7） | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>實驗性，單卡實測</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同時連 Wi-Fi（實驗性）/ 按需 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>待實機驗證</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>雙向已跑通，傳送約 0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | 按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`，Wi-Fi 7）](../RTL8922AE.md) | 僅按需接管 | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>實測 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>韌體 / DMA 已驗，待蘋果實測</sub> |
+| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>單機實測，雙向 32–40 MB/s</sub> |
 | 其他 | — | 高通 Qualcomm、博通 Broadcom、Intel BE211、舊款 Intel 9260 / 9560（8–9 代平台）、USB 網卡 | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **晉級與降級**：任一型號在提交對應標準的實機診斷報告與測速紀錄後即可晉級（Bronze → Silver → Gold → Platinum → Diamond）；若出現嚴重退化且長期無人維護，將降回對應等級。
@@ -201,7 +202,12 @@ Intel AX211（`v2.4.1+`，AX210 家族 A-MPDU 聚合修復後）電腦 → iPhon
 
 **GPL-2.0**（[LICENSE](../../LICENSE)）；隨附的第三方元件保留各自的授權條款（[詳情](../CREDITS.zh-CN.md#许可)）。
 
-nekodrop 是獨立開源專案，與 Apple、Google、華為、Intel、MediaTek、Realtek 及各手機廠商無關，也未獲得其認可。AirDrop、iPhone、iPad、Mac 是 Apple Inc. 的商標；Intel 是 Intel Corporation 的商標；Quick Share、華為分享（Huawei Share）等名稱歸各自權利人所有。nekodrop 執行時會透過使用者態代理暫時接管你的無線網卡，屬於實驗性軟體，按原樣提供，不提供任何擔保。
+### 免責聲明
+
+- **獨立專案與商標聲明**：nekodrop 是獨立開源專案，與 Apple、Microsoft、Google、華為、小米、OPPO、vivo、榮耀、Intel、MediaTek、Realtek 及任何裝置或晶片廠商無任何隸屬、合作或官方認可關係。AirDrop、iPhone、iPad、Mac 為 Apple Inc. 的註冊商標；Windows 為 Microsoft Corporation 的商標；Intel 為 Intel Corporation 的商標；Quick Share、華為分享（Huawei Share）、小米互傳（Xiaomi Share）、LocalSend 等名稱及標誌均歸各自權利人所有，此處僅作相容性說明。
+- **互操作研究與合規使用**：本專案僅基於公開開源驅動、公開協定文件與跨生態互操作性研究建構，不包含任何受保密協定（NDA）約束的廠商專有原始碼或內部資料。使用者應自行遵守所在地無線電管理、網路安全及相關法律法規。
+- **可選帳號、外掛與分發管道邊界**：「僅限聯絡人」等可選登入功能完全由使用者自願啟用並在本機直連官方服務，本專案不收集、不儲存、不中轉任何帳號憑據或傳輸檔案；第三方外掛、主題以及任何非本倉庫 [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 分發的安裝包均由各自發布者獨立負責，與本專案無關。
+- **無擔保與風險自擔**：nekodrop 執行時會透過使用者態代理暫時接管無線網卡，屬於實驗性軟體，依據 GPL-2.0 按「原樣（AS IS）」提供，不提供任何明示或暗示擔保。因安裝、使用或解除安裝本軟體引發的網路中斷、系統異常、資料遺失或相容性風險均由使用者自行承擔。
 
 ## Star 趨勢
 

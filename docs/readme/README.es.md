@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **Aviso de descarga oficial**: La **ÚNICA** fuente oficial de descarga de NekoDrop es [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop **NO tiene ningún sitio web oficial independiente**. Sitios de terceros como `neko-drop.com` son páginas suplantadoras no autorizadas ajenas a este proyecto — **NO descargues ni ejecutes instaladores desde allí**.
+> **Alerta de Virus / Malware**: La **ÚNICA** fuente oficial de descarga de NekoDrop es [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases); NekoDrop **NO tiene ningún sitio web oficial independiente**. **`neko-drop.com` es un sitio falso malicioso que distribuye virus/troyanos** (su archivo `NekoDrop.v0.1.1.zip` de 67 MB engaña a los usuarios para omitir SmartScreen y otorgar permisos de administrador) — **¡NO descargues ni ejecutes NADA de ese sitio!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Demostración en hardware real: iPhone y Windows 11 intercambiando AirDrop nativo con Intel AX201 integrada manteniendo el Wi-Fi conectado">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (AWDL nativo) | iPhone · iPad · Mac | ✅ Nativo | Aparece directamente en la hoja AirDrop de Apple; **53 MB/s** en ambos sentidos; admite **Solo contactos** (inicio con Apple ID o importación de certificado Mac) e iOS / iPadOS 26.x |
 | **Android Mutual Transmission Alliance** (MTA v2, experimental) | Probado: OPPO · OnePlus · realme; vivo · Honor sin probar | ✅ Nativo | Descubrimiento por radar BLE y transferencias rápidas bidireccionales en la misma LAN Wi-Fi, con escáner BLE de diagnóstico anonimizado (opcional) |
-| **Xiaomi Share** (HyperOS / MIUI, experimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Integrado | Inicia sesión una sola vez con tu cuenta Xiaomi vía QR en NekoDrop; después los envíos PC → móvil usan descubrimiento nativo Lyra / mDNS en la misma LAN sin QR por envío, ADB ni Xiaomi PC Manager. Verificado en Xiaomi 12S Ultra y 17 Pro Max con `MiPcContinuity` detenido (SHA-256 idéntico). Recepción QR disponible; la recepción móvil → PC sin dependencias sigue limitada por el requisito Wi-Fi Direct de HyperOS |
+| **Xiaomi Share** (HyperOS / MIUI, experimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Integrado | Inicia sesión una sola vez en tu cuenta Xiaomi mediante QR en NekoDrop. Después, Lyra / mDNS nativo permite enviar y recibir entre PC y móvil en la misma LAN sin QR por transferencia, ADB ni Xiaomi PC Manager. Probado en hardware: PC → móvil con Xiaomi 12S Ultra y 17 Pro Max; móvil → PC con Xiaomi 12S Ultra y 17 Pro Max. La recepción por QR se mantiene como alternativa para dispositivos antiguos |
 | **Google Quick Share** (experimental) | Pixel · Samsung · otros Android con Quick Share integrado | ✅ Nativo | Bidireccional en la misma LAN; verifica el código en ambos dispositivos antes de aceptar. Configura el móvil en Todos; aún sin Wi-Fi Direct ni modo contactos (opcional; reporta tu modelo en [#128](../../../../issues/128)) |
 | **Huawei Share** (experimental) | Teléfonos y tablets Huawei · HarmonyOS | ✅ Nativo | Bidireccional en la misma LAN; configura el teléfono en Todos para el primer envío. Basado en la implementación Huawei Share de [anDrop](https://github.com/TakeruF/androp) (GPL-3.0); aún sin probar en Windows con dispositivo Huawei (opcional) |
 | **LocalSend** (v2, experimental) | Android · iOS · macOS · Windows · Linux | Requiere LocalSend | Alternativa universal en LAN con certificados TLS mutuos, compartiendo el mismo radar e interfaz que AirDrop (opcional) |
@@ -93,17 +93,18 @@ Usa la tarjeta PCIe / CNVi integrada en tu portátil o PC — sin adaptador USB 
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201 (Qu/QuZ CNVi estándar, ej. `43F0`) · AX211 (estándar) | Wi-Fi simultáneo / Bajo demanda | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203 (Arrow Lake) · AX411 / Killer AX1690 · 9560 · 9462 | Wi-Fi simultáneo / Bajo demanda | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | Variante poco común AX201 SoF/HR2 ([notas](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Wi-Fi simultáneo / Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Requiere ch 149 / 20 MHz manual</sub> |
+| **Intel** | `iwxradio` | Variante poco común AX201 SoF/HR2 ([notas](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Wi-Fi simultáneo / Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>20 MHz automático en el canal 149</sub> |
 | **Intel** | `iwxradio` | AX211 (Meteor Lake CNVi, `8086:7E40`, Ma) | Wi-Fi simultáneo / Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Prueba en una unidad, lento fuera de ch 149</sub> |
 | **Intel** | `iwxradio` | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Simultáneo (exp.) / Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>RX simultáneo se bloquea, reinicio de FW</sub> |
-| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | Bajo demanda (simultáneo desactivado) | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Sin probar en hardware real</sub> |
+| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | Bajo demanda (simultáneo desactivado) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Bidireccional; se corta al recibir archivos grandes</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | Wi-Fi simultáneo 5 GHz / Bajo demanda | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | Wi-Fi simultáneo 5 GHz / Bajo demanda | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Experimental, probado en una tarjeta</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | Wi-Fi simultáneo 5 GHz (exp.) / Bajo demanda | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | Bajo demanda | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Sin probar en hardware real</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Bidireccional; envía a ~0,5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | Bajo demanda | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE (`10EC:8922`, Wi-Fi 7)](../RTL8922AE.md) | Solo bajo demanda | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>Medido 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | Bajo demanda | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA verificado, Apple sin probar</sub> |
+| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | Bajo demanda | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Probado en un PC, 32–40 MB/s en ambos sentidos</sub> |
 | Otras | — | Qualcomm, Broadcom, Intel BE211, Intel 9260 / 9560 antiguos (8.ª–9.ª gen.), USB | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **Ascenso y descenso:** Cualquier tarjeta sube de nivel (Bronze → Silver → Gold → Platinum → Diamond) al verificarse con informes de diagnóstico y pruebas de velocidad reales; las regresiones graves sin mantenimiento pueden bajarla de nivel.
@@ -201,7 +202,12 @@ Las donaciones se destinan prioritariamente a subvencionar la compra de tarjetas
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); los componentes de terceros incluidos mantienen sus propias licencias ([detalles](../CREDITS.md#license)).
 
-nekodrop es un proyecto open-source independiente, no afiliado ni respaldado por Apple, Google, Huawei, Intel, MediaTek, Realtek ni ningún fabricante de teléfonos. AirDrop, iPhone, iPad y Mac son marcas de Apple Inc.; Intel es marca de Intel Corporation; Quick Share, Huawei Share y demás nombres pertenecen a sus respectivos propietarios. nekodrop toma el control temporal de tu adaptador Wi-Fi mediante un proxy en modo usuario; es software experimental y se ofrece tal cual, sin garantía.
+### Aviso legal y descargo de responsabilidad
+
+- **Proyecto independiente y marcas comerciales**: nekodrop es un proyecto open-source independiente, sin afiliación ni respaldo de Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek ni ningún fabricante de dispositivos o chips. AirDrop, iPhone, iPad y Mac son marcas de Apple Inc.; Windows es marca de Microsoft Corporation; Intel es marca de Intel Corporation; Quick Share, Huawei Share, Xiaomi Share, LocalSend y demás nombres pertenecen a sus respectivos propietarios y se citan únicamente con fines descriptivos de compatibilidad.
+- **Interoperabilidad y cumplimiento**: Este proyecto se basa exclusivamente en controladores open-source públicos, documentación pública e investigación de interoperabilidad, sin código ni documentación confidencial sujeta a NDA. Los usuarios son responsables de cumplir la normativa local de radiofrecuencia y ciberseguridad.
+- **Cuentas opcionales, plugins y distribución**: Las funciones de inicio de sesión opcionales (como «Solo contactos») se activan voluntariamente en conexión local directa; este proyecto no recopila, almacena ni retransmite credenciales ni archivos. Los plugins de terceros, temas y cualquier binario distribuido fuera de los [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) oficiales son responsabilidad exclusiva de sus autores y ajenos a este proyecto.
+- **Sin garantía**: nekodrop toma temporalmente el control del adaptador Wi-Fi mediante un proxy en modo usuario. Es software experimental proporcionado «tal cual» (AS IS) bajo GPL-2.0, sin garantía de ningún tipo; el usuario asume todos los riesgos de cortes de red, inestabilidad del sistema o pérdida de datos.
 
 ## Historial de estrellas
 

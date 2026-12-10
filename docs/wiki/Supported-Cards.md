@@ -31,6 +31,7 @@ nekodrop 不是普通的 App，它要直接驱动网卡芯片，所以**只有�
 | AX201（Meteor Lake，`8086:7E40`，HR2） | 同时 / 按需 | ✅ 能 | 🧪 实验性，v2.7.10 起支持（[#331](https://github.com/zheznanohana/nekodrop/issues/331)） |
 | AX211（Meteor Lake，`8086:7E40`） | 同时 / 按需 | ✅ 能 | 🧪 实验性，v2.5.10 起支持（[#246](https://github.com/zheznanohana/nekodrop/pull/246)）；一台真机上同时模式与 iPhone 双向可用，按需模式未测。iPhone 连着非 149 信道的 Wi-Fi 时电脑 → iPhone 约 0.3 MB/s（[#245](https://github.com/zheznanohana/nekodrop/issues/245)） |
 | BE200（Wi-Fi 7，`8086:272B`） | **只有按需** | — | 🧪 实验性。同时模式会让固件崩溃，修好之前选“同时”也按需工作（[#153](https://github.com/zheznanohana/nekodrop/issues/153)） |
+| AX211（Lunar Lake，`8086:A840`，子系统 `009x`） | 同时 / 按需 | ✅ 能 | 🧪 实验性，v2.8.7 起支持（[#383](https://github.com/zheznanohana/nekodrop/issues/383)） |
 | BE201（Wi-Fi 7，CNVi，`8086:A840`） | 同时（实验性）/ 按需 | ✅ 能 | 🧪 实验性，速度较慢：发送约 2–4 MB/s，接收最高约 8 MB/s。同时模式下 iPhone 发来的大文件可能停住，收大文件请用按需；重新连接 Wi-Fi 会重启固件，约 13–25 秒。同一 ID 的 BE211 不支持 |
 
 ### MediaTek / AMD
@@ -48,7 +49,7 @@ nekodrop 不是普通的 App，它要直接驱动网卡芯片，所以**只有�
 | 网卡 | 驱动程序 | 可用模式 | 状态 |
 |---|---|---|---|
 | RTL8852CE | `nekodrop-radio-rtl`（基于 winawdl / devourer） | **只有按需** | ✅ 用户实测双向可用，峰值约 24.5 MB/s（[#61](https://github.com/zheznanohana/nekodrop/issues/61)） |
-| RTL8852BE | `nekodrop-radio-rtl`（基于 winawdl / devourer） | **只有按需** | 🧪 实验性（`10EC:B852` 真机拉起与 RXQ/RPQ DMA 已验证，待苹果设备实测隔空投送） |
+| RTL8852BE | `nekodrop-radio-rtl`（基于 winawdl / devourer） | **只有按需** | 🧪 实验性，v2.8.1 起双向可用；一台 `10EC:B852` 电脑与 iPhone 实测：接收约 32 MB/s，发送 36–40 MB/s（[#350](https://github.com/zheznanohana/nekodrop/pull/350)）。传输进行时，这张卡自带的蓝牙会暂停 |
 | RTL8922AE（`10EC:8922`） | `nekodrop-radio-rtw89`（移植自 Linux `rtw89`） | **只有按需** | 🧪 实验性，已与 iPhone 真机双向验证：发送约 22–27 MB/s，接收约 33 MB/s。见 [RTL8922AE 测试记录](https://github.com/zheznanohana/nekodrop/blob/main/docs/RTL8922AE.md)。 |
 
 ## 表格里的几个关键词

@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -241,14 +242,157 @@ class BeaconCoordinationTests(unittest.TestCase):
                 self.assertEqual(read_text(mode_file), 'standby')
             self.assertTrue(started[0].terminated)
 
+    def run_receiving(self, ticks):
+        """ticks: (now, seconds receiving or None, sending)"""
+        stop = threading.Event()
+        looking = engine.Looking(mock.Mock(), None, None)
+        beacon = mock.MagicMock()
+        beacon.__enter__.return_value = beacon
+        beacon.on = True
+        browser = mock.Mock()
+        browser.instances.devices.return_value = {}
+        now, since, held = 0.0, None, []
+        beacon.hold.side_effect = lambda on: held.append((now, on)) or True
+        looking.receiving_for = lambda: since
+        steps = iter(ticks)
+
+        def poll():
+            nonlocal now, since
+            tick = next(steps, None)
+            if tick is None:
+                stop.set()
+                return
+            now, since, sending = tick
+            if sending:
+                looking.keep_alive('phone', 6.0)
+
+        browser.poll.side_effect = poll
+        with mock.patch.object(engine.sender, 'Beacon', return_value=beacon), \
+                mock.patch.object(engine.mdns, 'Browser', return_value=browser), \
+                mock.patch.object(engine.time, 'monotonic', side_effect=lambda: now):
+            looking._run(1, stop)
+        return held
+
+    def test_long_receive_pauses_the_beacon_until_it_is_over(self):
+        self.assertEqual(self.run_receiving([
+            (100, None, False), (101, 1, False), (103, 3, False), (110, 10, False),
+            (111, None, False), (114, None, False), (115, None, False), (120, None, False),
+        ]), [(103, True), (115, False)])
+
+    def test_short_receive_leaves_the_beacon_alone(self):
+        self.assertEqual(self.run_receiving([
+            (100, 0, False), (102, 2, False), (103, None, False), (110, None, False)]), [])
+
+    def test_send_keeps_or_brings_back_the_beacon(self):
+        self.assertEqual(self.run_receiving([
+            (100, 5, True), (104, 9, False), (107, 12, False), (108, 13, True)]),
+            [(107, True), (108, False)])
+
+    def test_closing_the_window_mid_receive_clears_the_pause(self):
+        self.assertEqual(self.run_receiving([(100, 5, False), (101, 6, False)]),
+                         [(100, True), (101, False)])
+
+    def test_hold_file_follows_the_pause(self):
+        with tempfile.TemporaryDirectory() as folder:
+            beacon = sender.Beacon()
+            beacon.on = True
+            beacon._pulse_file = os.path.join(folder, 'b.pulse')
+            self.assertTrue(beacon.hold(True))
+            self.assertTrue(os.path.exists(beacon._pulse_file + '.hold'))
+            self.assertTrue(beacon.hold(False))
+            self.assertEqual(os.listdir(folder), [])
+            beacon.hold(True)
+            beacon._close_owner()
+            self.assertEqual(os.listdir(folder), [])
+
+    def run_looking(self, ticks, *, stop_before_poll_returns=False):
+        stop = threading.Event()
+        events = mock.Mock()
+        looking = engine.Looking(events, None, None)
+        beacon = mock.MagicMock()
+        beacon.__enter__.return_value = beacon
+        beacon.on = True
+        browser = mock.Mock()
+        pulses = []
+        now = 100.0
+        beacon.repulse.side_effect = lambda: pulses.append(now) or True
+        steps = iter(ticks)
+
+        def poll():
+            nonlocal now
+            tick = next(steps, None)
+            if tick is None:
+                stop.set()
+                return
+            now, keys, reason = tick
+            if reason:
+                looking.repulse_beacon(reason)
+            for key in keys:
+                if key not in looking._peers:
+                    peer = engine.Peer('fe80::1', 8770)
+                    peer.name = key
+                    looking._peers[key] = peer
+            browser.instances.devices.return_value = {key: ('fe80::1', 8770) for key in keys}
+            if stop_before_poll_returns and reason == 'post_send':
+                stop.set()
+
+        browser.poll.side_effect = poll
+        with mock.patch.object(engine.sender, 'Beacon', return_value=beacon), \
+                mock.patch.object(engine.mdns, 'Browser', return_value=browser), \
+                mock.patch.object(engine.time, 'monotonic', side_effect=lambda: now):
+            looking._run(1, stop)
+        return looking, events, pulses
+
     def test_idle_peer_gone_does_not_repulse_ble(self):
+        _, events, pulses = self.run_looking([
+            (100, ['phone'], None), (120, [], None),
+            (140, ['phone'], None), (160, [], None),
+        ])
+        self.assertEqual(events.say.call_args_list.count(mock.call('peer_gone', id='phone')), 2)
+        self.assertEqual(pulses, [])
+
+    def test_post_send_repulses_once_after_grace_and_cooldown(self):
+        _, _, pulses = self.run_looking([
+            (100, ['phone'], 'send_refused'),
+            (102, ['phone'], 'post_send'),
+            (104, ['phone'], 'post_send'),
+            (105, [], None), (112, [], None), (114, [], None), (115, [], None),
+            (140, ['phone'], None), (160, [], None),
+        ])
+        self.assertEqual(pulses, [100, 115])
+
+    def test_post_send_does_not_require_a_peer_to_expire(self):
+        _, _, pulses = self.run_looking([
+            (100, ['phone'], 'post_send'), (107, ['phone'], None),
+            (108, ['phone'], None), (130, ['phone'], None),
+        ])
+        self.assertEqual(pulses, [108])
+
+    def test_stopping_discovery_drops_the_scheduled_pulse(self):
+        looking, _, pulses = self.run_looking([(100, ['phone'], 'post_send')], stop_before_poll_returns=True)
+        self.assertEqual(pulses, [])
+        self.assertIsNone(looking._post_send_repulse_at)
+
+    def test_standby_does_not_periodically_repulse_ble(self):
         engine_path = os.path.join(os.path.dirname(sender.__file__), 'engine.py')
         with open(engine_path, encoding='utf-8') as handle:
             src = handle.read()
-        self.assertNotIn("repulse_beacon('peer_gone')", src)
         self.assertNotIn('standby_pulse=60', src)
-        self.assertIn("repulse_beacon('post_send')", src)
-        self.assertIn("repulse_beacon('send_refused')", src)
+
+
+class ArchiveMemberTests(unittest.TestCase):
+    def test_hundreds_of_live_photos_fit(self):
+        # 118 items with 82 Live Photos passed 512 archive members (#377).
+        budget = transfer.ExtractionBudget(1)
+        for _ in range(5000):
+            budget.count_member()
+        self.assertGreaterEqual(transfer.MAX_ARCHIVE_MEMBERS, 5000)
+
+    def test_member_count_is_still_bounded(self):
+        budget = transfer.ExtractionBudget(1)
+        budget.members = transfer.MAX_ARCHIVE_MEMBERS
+        with self.assertRaises(transfer.UploadLimitError):
+            budget.count_member()
 
 
 class SendAskRetryTests(unittest.TestCase):
@@ -495,6 +639,83 @@ class SendNativeUrlTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0], ['https://www.apple.com'])
         events.say.assert_any_call('send', id='u1', state=engine.sender.SENT, total=0, done=0)
+
+
+class TimestampPreservationTests(unittest.TestCase):
+    def tearDown(self):
+        transfer.PRESERVE_TIMESTAMPS = True
+
+    @staticmethod
+    def _appledouble_dates(ctime, mtime, atime):
+        import struct
+        off = 946684800
+        unset = -2147483648
+        c_rel = unset if ctime is None else int(ctime - off)
+        m_rel = unset if mtime is None else int(mtime - off)
+        a_rel = unset if atime is None else int(atime - off)
+        payload = struct.pack('>iiii', c_rel, m_rel, unset, a_rel)
+        # Magic (4) + Version (4) + Filler (16) + Count=1 (2) + Entry(id=7, off=38, len=16)
+        head = b'\x00\x05\x16\x07\x00\x02\x00\x00' + (b'\x00' * 16) + struct.pack('>HIII', 1, 7, 38, 16)
+        return head + payload
+
+    def test_cpio_portable_and_new_ascii_mtime_aligns_all_timestamps(self):
+        ts = 1715000123  # 2024-05-06 13:48:43 UTC
+        raw = b''.join(transfer.cpio.write_archive([
+            ('.', transfer.cpio.DIRECTORY_MODE, 0, ts, ()),
+            ('./doc.txt', transfer.cpio.FILE_MODE, 5, ts, [b'hello']),
+        ]))
+        with tempfile.TemporaryDirectory() as dest, tempfile.TemporaryFile() as body:
+            body.write(gzip.compress(raw))
+            stored = transfer.store_upload(body, dest, 'ts1', transfer.ReceiveBudget(dest, 30))
+            self.assertEqual(stored, ['doc.txt'])
+            self.assertEqual(stored[0].mtime, ts)
+            st = os.stat(os.path.join(dest, 'doc.txt'))
+            self.assertEqual(int(st.st_mtime), ts)
+            self.assertEqual(int(st.st_atime), ts)
+            if os.name == 'nt':
+                self.assertEqual(int(getattr(st, 'st_birthtime', st.st_ctime)), ts)
+
+    def test_appledouble_entry7_preserves_distinct_create_modify_access_times(self):
+        ct, mt, at = 1700000100, 1710000200, 1720000300
+        ad = self._appledouble_dates(ct, mt, at)
+        # Put AppleDouble AFTER the main file to verify order-independent matching.
+        raw = b''.join(transfer.cpio.write_archive([
+            ('./report.pdf', transfer.cpio.FILE_MODE, 4, 1600000000, [b'%PDF']),
+            ('./._report.pdf', transfer.cpio.FILE_MODE, len(ad), 1600000000, [ad]),
+        ]))
+        with tempfile.TemporaryDirectory() as dest, tempfile.TemporaryFile() as body:
+            body.write(gzip.compress(raw))
+            stored = transfer.store_upload(body, dest, 'ts2', transfer.ReceiveBudget(dest, 30))
+            self.assertEqual(stored, ['report.pdf'])
+            self.assertEqual((stored[0].ctime, stored[0].mtime, stored[0].atime), (ct, mt, at))
+            st = os.stat(os.path.join(dest, 'report.pdf'))
+            self.assertEqual(int(st.st_mtime), mt)
+            self.assertEqual(int(st.st_atime), at)
+            if os.name == 'nt':
+                self.assertEqual(int(getattr(st, 'st_birthtime', st.st_ctime)), ct)
+
+    def test_preserve_timestamps_disabled_keeps_current_time_and_omits_event_times(self):
+        ts = 1700000000
+        transfer.PRESERVE_TIMESTAMPS = False
+        raw = b''.join(transfer.cpio.write_archive([
+            ('./fresh.txt', transfer.cpio.FILE_MODE, 3, ts, [b'abc']),
+        ]))
+        with tempfile.TemporaryDirectory() as dest, tempfile.TemporaryFile() as body:
+            body.write(gzip.compress(raw))
+            stored = transfer.store_upload(body, dest, 'ts3', transfer.ReceiveBudget(dest, 30))
+            st = os.stat(os.path.join(dest, 'fresh.txt'))
+            self.assertGreater(st.st_mtime, ts + 86400)
+
+            heard = []
+            events = SimpleNamespace(say=lambda ev, **kw: heard.append({'event': ev, **kw}))
+            inc = engine.Incoming(events, SimpleNamespace(ask=False, dest=dest, preserve_timestamps=False))
+            tok = SimpleNamespace(key='r1', folder=dest, address='fe80::1')
+            inc.stored(tok, stored)
+            self.assertNotIn('times', heard[-1])
+
+            inc_on = engine.Incoming(events, SimpleNamespace(ask=False, dest=dest, preserve_timestamps=True))
+            inc_on.stored(tok, stored)
+            self.assertEqual(heard[-1]['times'], {'fresh.txt': {'mtime': ts}})
 
 
 if __name__ == '__main__':

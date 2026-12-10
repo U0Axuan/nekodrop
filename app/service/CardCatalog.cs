@@ -251,6 +251,12 @@ public static class CardCatalog
         Capabilities = AdapterCapabilities.IntelDefault with { SupportsKernelDriver = false }
     };
 
+    /// <summary>8086:A840 on these subsystems is an AX211 (GF radio), not a BE201 (Intel's netwtw6e.inf, #383).</summary>
+    static readonly System.Text.RegularExpressions.Regex Ax211BzId = new(
+        @"^PCI\\VEN_8086&DEV_A840&SUBSYS_009[048C]8086(?=&|\\|$)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    internal static readonly AdapterProfile Ax211Bz = Intel("A840", "AX211 (Bz, experimental)");
+
     /// <summary>The profile of a card the service takes, or null (unknown, Ethernet, or listed but not active).</summary>
     public static AdapterProfile? MatchActive(string instanceId) => Classify(instanceId) is { Active: true } p ? p : null;
 
@@ -261,6 +267,7 @@ public static class CardCatalog
         if (bus == PciBus && instanceId.StartsWith(Ax201SofHrId, StringComparison.OrdinalIgnoreCase) &&
             (instanceId.Length == Ax201SofHrId.Length || instanceId[Ax201SofHrId.Length] is '&' or '\\'))
             return Ax201SofHr;
+        if (Ax211BzId.IsMatch(instanceId)) return Ax211Bz;
         return AllProfiles.FirstOrDefault(profile => profile.Bus == bus && profile.VendorId == vendor && profile.DeviceId == device);
     }
 
@@ -390,10 +397,10 @@ public static class CardCatalog
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtl8852Usb, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
-            (ChipKind.Mt7902, new()),
+            (ChipKind.Mt7902, new() { SingleStream = true }),
             (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true, LiveStationModeSwitch = true }),
-            (ChipKind.Mt792x, new() { Stop = RadioStop.Quit, SlowScan = true, FinishScanBeforeStop = true }),
+            (ChipKind.Mt792x, new() { Stop = RadioStop.QuitCheckExit, SlowScan = true, FinishScanBeforeStop = true }),
             (ChipKind.Mt7927, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
                                       ReportsFirmwareMac = true }),
         })
@@ -416,7 +423,8 @@ public static class CardCatalog
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
-            var id = $"PCI\\VEN_8086&DEV_{dev}&SUBSYS_00908086&REV_00\\3&11583659&0&A3";
+            var subsystem = dev == "A840" ? "00E4" : "0090"; // A840 with 0090 is an AX211, checked below
+            var id = $"PCI\\VEN_8086&DEV_{dev}&SUBSYS_{subsystem}8086&REV_00\\3&11583659&0&A3";
             var p = MatchActive(id);
             if (p is null) { fail.Add($"8086:{dev} is not taken"); continue; }
             Check(p.HardwareId == $"PCI\\VEN_8086&DEV_{dev}", $"8086:{dev} hardware ID {p.HardwareId}");
@@ -862,6 +870,14 @@ public static class CardCatalog
         Check(ManualProfile("PCI\\VEN_8086&DEV_2723", "nope") is null, "an unknown model accepted");
         Check(ManualProfile("USB\\VID_0BDA&PID_8812", "rtl8852ce") is null, "a USB device accepted");
         Check(ManualModels.Select(x => x.Key).Distinct().Count() == ManualModels.Count, "duplicate manual model keys");
+
+        // The AX211 that shares the BE201's device ID (#383) runs like the one on 8086:7740.
+        foreach (var sub in new[] { "0090", "0094", "0098", "009C", "009c" })
+            Check(MatchActive($@"PCI\VEN_8086&DEV_A840&SUBSYS_{sub}8086&REV_10\3&11583659&1&A3") == Ax211Bz, $"8086:A840 subsystem {sub} is not AX211");
+        foreach (var sub in new[] { "00E08086", "00E48086", "00E88086", "00EC8086", "00948087", "009480861" })
+            Check(MatchActive($@"PCI\VEN_8086&DEV_A840&SUBSYS_{sub}&REV_10\3&1") is { FamilyName: "BE201 (experimental)" }, $"8086:A840 subsystem {sub} is not BE201");
+        Check(MatchActive(@"PCI\VEN_8086&DEV_7740") is { } bz7740 && Ax211Bz.Capabilities == bz7740.Capabilities &&
+              SupportedOptions(Ax211Bz) == SupportedOptions(bz7740), "8086:A840 AX211 differs from 8086:7740");
 
         // Integrated BE201 uses its PCI ID for detection, with no --family override.
         var be201 = MatchActive(@"PCI\VEN_8086&DEV_A840");

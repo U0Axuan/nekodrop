@@ -23,6 +23,67 @@ internal static class PluginSelfTest
     }
     """;
 
+    sealed class FakeWorker : IBridgeWorker
+    {
+        public readonly List<string> Lines = [];
+        public bool HasExited { get; set; }
+        public event Action<string>? Output { add { } remove { } }
+        public event Action<string>? Error { add { } remove { } }
+        public event Action? Exited { add { } remove { } }
+        public void BeginReading() { }
+        public void WriteLine(string line) => Lines.Add(line);
+        public bool WaitForExit(int milliseconds) => HasExited = true;
+        public void Kill() => HasExited = true;
+        public void Dispose() { }
+    }
+
+    /// <summary>A bridge whose network and process are the test's.</summary>
+    sealed class NetworkBridge : BridgeEngine
+    {
+        public (string, int)? Lan;
+        public bool NoLan;
+        public readonly List<(string Address, FakeWorker Worker)> Started = [];
+        protected override string Label => "test";
+        protected override string Folder => "";
+        protected override string Script => "";
+        public override string StoppedEvent => "test-stopped";
+        protected override bool Enabled(Settings settings) => true;
+        protected override bool RunsWithoutLan => NoLan;
+        protected override (string Address, int Prefix)? FindAddress() => Lan;
+        protected override (string Program, string[] Args)? Launcher() => ("test", []);
+        protected override IBridgeWorker? StartWorker(System.Diagnostics.ProcessStartInfo start, Settings settings)
+        {
+            var worker = new FakeWorker();
+            Started.Add((start.ArgumentList[start.ArgumentList.IndexOf("--address") + 1], worker));
+            return worker;
+        }
+    }
+
+    /// <summary>What App relies on when it applies the settings again after a network change.</summary>
+    static void NetworkChanges(Action<bool, string> check)
+    {
+        var settings = new Settings();
+        using var lan = new NetworkBridge();
+        lan.Apply(settings);
+        check(lan.Started.Count == 0, "no network: a LAN module waits");
+        lan.Lan = ("192.168.1.5", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && lan.Started[0].Address == "192.168.1.5", "the network came: it starts");
+        check(lan.Started.Count == 1 && lan.Started[0].Worker.Lines.Any(l => l.Contains("\"look\"") && l.Contains("false")), "it runs with no panel open, look off");
+        lan.Apply(settings);
+        check(lan.Started.Count == 1 && !lan.Started[0].Worker.HasExited, "same address: left alone");
+        lan.Lan = ("10.0.0.7", 24);
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[0].Worker.HasExited && lan.Started[1].Address == "10.0.0.7", "another network: restarted with the new address");
+        lan.Lan = null;
+        lan.Apply(settings);
+        check(lan.Started.Count == 2 && lan.Started[1].Worker.HasExited, "the network went: it stops");
+
+        using var bluetooth = new NetworkBridge { NoLan = true };
+        bluetooth.Apply(settings);
+        check(bluetooth.Started.Count == 1 && bluetooth.Started[0].Address == "", "a Bluetooth module runs without a network");
+    }
+
     public static int Run()
     {
         int fails = 0;
@@ -30,6 +91,7 @@ internal static class PluginSelfTest
         bool Rejects(string json) { try { PluginManifest.Parse(json); return false; } catch (FormatException) { return true; } }
         string With(string key, string value) => Good.Replace(key, value);
 
+        NetworkChanges(Check);
         var m = PluginManifest.Parse(Good);
         Check(m.Id == "org.example.echo" && m.Version == "1.0.0" && m.Entry == "bridge.py" && m.EntryType == "python", "good manifest");
         Check(m.Firewall.Count == 2 && m.Firewall[1] == ("udp", "5683"), "firewall rules");
@@ -108,6 +170,72 @@ internal static class PluginSelfTest
             host.Load(root);
             Check(host.Engines.Count == 1 && host.Engines[0].Manifest.Id == "org.example.echo", "plugin folder loaded");
             Check(host.Broken.Count == 1 && host.Broken[0].Folder == "wrong-name", "folder not named after its id refused");
+
+            // Versions: what installing a package does to the one already there.
+            Check(ModuleUpdates.Kind("1.0", null) == InstallKind.New && ModuleUpdates.Kind("1.0", "1.0.0") == InstallKind.Same &&
+                  ModuleUpdates.Kind("1.10", "1.9.9") == InstallKind.Update && ModuleUpdates.Kind("1.9", "1.10") == InstallKind.Downgrade, "new, same, newer, older");
+            StoreEntry Entry(string version, string source, bool reviewed = false, string json = Good) =>
+                new(PluginManifest.Parse(json.Replace("1.0.0", version)), "https://example.org/x", "", 0, source, reviewed, "");
+            var v28 = new Version(2, 8, 2);
+            Check(ModuleUpdates.Find(m, "a/b", [Entry("1.1", "a/b")], v28) is not null, "an update from the module's own source");
+            Check(ModuleUpdates.Find(m, "a/b", [Entry("1.1", "c/d")], v28) is null, "another source cannot take a module over");
+            Check(ModuleUpdates.Find(m, StoreCatalog.Official, [Entry("1.1", "c/d")], v28) is null, "nor one from the official store");
+            Check(ModuleUpdates.Find(m, "a/b", [Entry("1.1", StoreCatalog.Official, true)], v28) is not null, "the official store may update any");
+            Check(ModuleUpdates.Find(m, "a/b", [Entry("1.0", "a/b"), Entry("0.9", "a/b")], v28) is null, "same and older are no updates");
+            Check(ModuleUpdates.Find(m, "a/b", [Entry("1.1", "a/b", json: Good.Replace("2.0.0", "9.0.0"))], v28) is null, "nor one this nekodrop cannot run");
+
+            // Replacing and removing: all or nothing.
+            var installs = Path.Combine(dir, "installs");
+            var here = Path.Combine(installs, m.Id);
+            string Unpacked(string version)
+            {
+                var folder = Path.Combine(dir, "new-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "plugin.json"), Good.Replace("1.0.0", version));
+                return folder;
+            }
+            string Installed() => PluginManifest.Parse(File.ReadAllText(Path.Combine(here, "plugin.json"))).Version;
+            Directory.CreateDirectory(installs);
+            var ran = new List<string>();
+            PluginInstaller.Replace(installs, m.Id, Unpacked("1.0.0"), (x, _) => ran.Add(x.Version));
+            File.WriteAllText(Path.Combine(here, "old.txt"), "x");
+            PluginInstaller.Replace(installs, m.Id, Unpacked("1.1.0"), (x, _) => ran.Add(x.Version));
+            Check(Installed() == "1.1.0" && !File.Exists(Path.Combine(here, "old.txt")) && Directory.GetDirectories(installs).Length == 1, "an update leaves nothing of the old version");
+            bool threw = false;
+            try { PluginInstaller.Replace(installs, m.Id, Unpacked("1.2.0"), (x, _) => { ran.Add(x.Version); if (x.Version == "1.2.0") throw new InvalidOperationException("no"); }); }
+            catch (InvalidOperationException) { threw = true; }
+            Check(threw && Installed() == "1.1.0" && ran.SequenceEqual(["1.0.0", "1.1.0", "1.2.0", "1.1.0"]) && Directory.GetDirectories(installs).Length == 1, "a failed update puts the old version back");
+            using (File.Open(Path.Combine(here, "plugin.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool held = false;
+                try { PluginInstaller.MoveAside(installs, m.Id, 300); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { held = true; }
+                Check(held && Installed() == "1.1.0", "a module in use is left whole, not half deleted");
+            }
+            Directory.CreateDirectory(Path.Combine(installs, "org.example.leftover")); // what uninstalling left before 2.8.2
+            PluginInstaller.MoveAside(installs, m.Id);
+            var after = new PluginHost();
+            after.Load(installs);
+            Check(after.Engines.Count == 0 && after.Broken.Count == 0, "leftovers are not shown as modules");
+            PluginInstaller.Sweep(installs);
+            Check(!Directory.EnumerateFileSystemEntries(installs).Any(), "leftovers are cleared");
+
+            // What an uninstalled module kept for the user goes too; another module's stays.
+            var (keptSettings, keptData) = (ModuleSettings.Folder, ModuleCleanup.DataRoot);
+            try
+            {
+                ModuleSettings.Folder = Path.Combine(dir, "settings");
+                ModuleCleanup.DataRoot = Path.Combine(dir, "data");
+                foreach (var id in new[] { m.Id, "org.example.other" })
+                {
+                    ModuleSettings.Save(id, "k", "v", secret: false);
+                    Directory.CreateDirectory(Path.Combine(ModuleCleanup.DataRoot, id, "sub"));
+                }
+                ModuleCleanup.Forget(m.Id, m, dir, line => Check(false, line));
+                ModuleCleanup.Forget("..", null, dir);
+                Check(ModuleSettings.Load(m.Id).Count == 0 && !Directory.Exists(Path.Combine(ModuleCleanup.DataRoot, m.Id)), "settings and data are deleted");
+                Check(ModuleSettings.Load("org.example.other").Count == 1 && Directory.Exists(Path.Combine(ModuleCleanup.DataRoot, "org.example.other", "sub")), "only its own");
+            }
+            finally { (ModuleSettings.Folder, ModuleCleanup.DataRoot) = (keptSettings, keptData); }
         }
         finally { try { Directory.Delete(dir, true); } catch (Exception) { } }
 
@@ -154,6 +282,42 @@ internal static class PluginSelfTest
         e1.Call += (_, name, _, _) => calledName = name;
         e1.TestIncoming(new JsonObject { ["call"] = "notify", ["seq"] = 1, ["title"] = "x" });
         Check(calledName is null, "api 1: no calls");
+
+        // Dialogs: checked text, one at a time, and a pause after the user closed one.
+        static string DialogError(string json)
+        {
+            try { ModuleDialog.Parse((JsonObject)JsonNode.Parse(json)!); return ""; }
+            catch (FormatException e) { return e.Message; }
+        }
+        var ask = ModuleDialog.Parse((JsonObject)JsonNode.Parse("""{"title": " Pair\nnow? ", "text": "a\r\nb\u202Ec\u0007", "buttons": ["No", "Yes"], "input": {"label": "Code", "maxLength": 6, "value": "12345678"}}""")!);
+        Check(ask.Title == "Pair now?" && ask.Text == "a\nbc" && ask.Buttons.SequenceEqual(["No", "Yes"]), "dialog: text without control characters");
+        Check(ask.Input is { Label: "Code", MaxLength: 6, Value: "123456" }, "dialog: text box");
+        Check(DialogError("""{"title": "x"}""") == "" && DialogError("""{"text": "x"}""") == "title is missing", "dialog: a title is enough, and needed");
+        Check(DialogError("""{"title": "x", "buttons": []}""") != "" && DialogError("""{"title": "x", "buttons": ["1", "2", "3", "4"]}""") != "" &&
+              DialogError("""{"title": "x", "buttons": [" "]}""") != "" && DialogError("""{"title": "x", "buttons": "OK"}""") != "", "dialog: bad buttons");
+        Check(DialogError("""{"title": 1}""") != "" && DialogError("""{"title": "x", "input": true}""") != "" &&
+              DialogError("""{"title": "x", "input": {"maxLength": 0}}""") != "", "dialog: bad values");
+        Check(ModuleDialog.Parse(new JsonObject { ["title"] = new string('x', 99), ["text"] = new string('y', 5000) }) is { Title.Length: 64, Text.Length: 1000 }, "dialog: long text is cut");
+        var gate = new ModuleDialogGate();
+        Check(gate.Enter(5000) is null && gate.Enter(9000) == "busy", "dialog: one at a time");
+        gate.Leave(5100, answered: true);
+        Check(gate.Enter(5200) == "too often" && gate.Enter(6000) is null, "dialog: one a second");
+        gate.Leave(7000, answered: false);
+        Check(gate.Enter(36_000) == "too often" && gate.Enter(37_000) is null, "dialog: a pause after one was closed");
+        calledName = null;
+        e2.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 6, ["title"] = "x" });
+        Check(calledName is null, "dialog: refused without the permission");
+        var e3 = new PluginBridgeEngine(PluginManifest.Parse(v2Json.Replace("notify", "dialog")), Path.GetTempPath());
+        int dialogs = 0;
+        e3.Call += (_, name, _, _) => { if (name == "show_dialog") dialogs++; };
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 1 });
+        Check(dialogs == 0, "dialog: a bad one never opens");
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 2, ["title"] = "x" });
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 3, ["title"] = "x" });
+        Check(dialogs == 1, "dialog: opens with the permission, once");
+        e3.DialogDone(2, null, null);
+        e3.TestIncoming(new JsonObject { ["call"] = "show_dialog", ["seq"] = 4, ["title"] = "x" });
+        Check(dialogs == 1 && PluginPermissions.Optional.Contains(PluginPermissions.Dialog), "dialog: closing it holds the next, and the user can turn them off");
 
         // Bluetooth advertisements: built from hex, Apple's refused, what is heard reads back.
         static string? Advert(string json)

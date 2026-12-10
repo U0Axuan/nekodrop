@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **公式ダウンロードに関する注意**：NekoDrop の**唯一の公式配布元**はこのリポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) のみです。NekoDrop には**独立した公式サイトはありません**。`neko-drop.com` などの第三者サイトは無断で名乗るなりすましサイトであり、本プロジェクトとは一切関係ありません。**GitHub 以外からインストーラーをダウンロード・実行しないでください**。
+> **ウイルス・マルウェア警告**：NekoDrop の**唯一の公式配布元**はこのリポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) のみであり、**独立した公式サイトは存在しません**。**`neko-drop.com` はマルウェア／トロイの木馬を配布する悪質な偽サイトです**（67 MB の `NekoDrop.v0.1.1.zip` を配布し、SmartScreen の回避と管理者権限の許可を誘導します）。**絶対にダウンロード・実行しないでください！**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="実機デモ：内蔵 Intel AX201 で Wi-Fi 接続を維持したまま iPhone と Windows 11 間でネイティブ AirDrop を送受信">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop**（ネイティブ AWDL） | iPhone · iPad · Mac | ✅ ネイティブ不要 | Apple の AirDrop シートに直接表示。双方向 **53 MB/s** 実測；**「連絡先のみ」**（Apple ID サインインまたは Mac 証明書インポート）および iOS / iPadOS 26.x に対応 |
 | **Android 相互転送アライアンス**（MTA v2、実験的） | 実機確認済み：OPPO · OnePlus · realme；vivo · Honor 未検証 | ✅ ネイティブ不要 | 同一 Wi-Fi LAN 内で BLE レーダー自動検出・高速双方向転送。プライバシー保護付き BLE 診断スキャナ内蔵（オプトイン） |
-| **Xiaomi Share**（HyperOS / MIUI、実験的） | Xiaomi、Redmi、HyperOS / MIUI | ✅ 標準機能 | 初回のみ NekoDrop 上で QR コードから Xiaomi アカウントにログイン；以降は同一 LAN 内でネイティブ Lyra / mDNS 自動検出し、PC → スマホへ直接送信可能（都度 QR・ADB・Xiaomi PC Manager 不要）。Xiaomi 12S Ultra と 17 Pro Max で `MiPcContinuity` 停止状態でも検証済み（SHA-256 一致）。QR 受信も利用可能。スマホ → PC の依存なし受信は HyperOS の Wi-Fi Direct 要件により引き続き制限あり |
+| **Xiaomi Share**（HyperOS / MIUI、実験的） | Xiaomi、Redmi、HyperOS / MIUI | ✅ 標準機能 | 初回のみ NekoDrop で QR コードから Xiaomi アカウントにログイン。以降は同一 LAN 内のネイティブ Lyra / mDNS で PC ↔ スマホの送受信ができ、都度の QR・ADB・Xiaomi PC Manager は不要です。実機検証：PC → スマホは Xiaomi 12S Ultra と 17 Pro Max、スマホ → PC は Xiaomi 12S Ultra と 17 Pro Max。旧端末向けの QR 受信も引き続き利用できます |
 | **Google Quick Share**（実験的） | Pixel · Samsung · その他 Quick Share 内蔵 Android | ✅ ネイティブ不要 | 同一 LAN 内で双方向送受信（受信前に両端末の認証コードを確認）。スマホ側の公開範囲は「すべてのユーザー」に設定が必要。Wi-Fi Direct と連絡先モードは未対応（オプトイン；[#128](../../../../issues/128) で機種報告歓迎） |
 | **Huawei Share**（実験的） | Huawei · HarmonyOS スマホ / タブレット | ✅ ネイティブ不要 | 同一 LAN 内で双方向送受信（初回は「すべての人に公開」設定が必要）。[anDrop](https://github.com/TakeruF/androp) の Huawei Share 実装（GPL-3.0）をベースにしており、Windows 実機での Huawei 端末検証は未実施（オプトイン） |
 | **LocalSend**（v2、実験的） | Android · iOS · macOS · Windows · Linux | 相手に LocalSend が必要 | 相互 TLS クライアント証明書対応の汎用 LAN フォールバック。AirDrop と同じレーダー・送信 UI を共有（オプトイン） |
@@ -93,17 +93,18 @@ Intel AX211（`v2.4.1+`、AX210 ファミリ A-MPDU 修正後）：PC → iPhone
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201（一般的な Qu/QuZ CNVi、`43F0` など） · AX211（標準） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203（Arrow Lake） · AX411 / Killer AX1690 · 9560 · 9462 | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | 希少な AX201 SoF/HR2 バリアント（[詳細](../AX201-SOF.md)、`7AF0` + `SUBSYS_00748086`） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>手動で ch 149 / 20 MHz が必要</sub> |
+| **Intel** | `iwxradio` | 希少な AX201 SoF/HR2 バリアント（[詳細](../AX201-SOF.md)、`7AF0` + `SUBSYS_00748086`） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>ch 149 では自動で 20 MHz</sub> |
 | **Intel** | `iwxradio` | AX211（Meteor Lake CNVi、`8086:7E40`、Ma） | 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>単機検証、ch 149 以外で低速</sub> |
 | **Intel** | `iwxradio` | BE201（Wi-Fi 7、CNVi、`8086:A840`） | 同時（実験的）/ オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>同時受信で停滞、再接続時 FW 再起動</sub> |
-| **Intel** | `iwxradio` | BE200（Wi-Fi 7、MLD、`8086:272B`） | オンデマンド（同時接続は現在無効） | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>実機未検証</sub> |
+| **Intel** | `iwxradio` | BE200（Wi-Fi 7、MLD、`8086:272B`） | オンデマンド（同時接続は現在無効） | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双方向動作、大容量の受信は途中で停止</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz 同時 Wi-Fi / オンデマンド | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738（`14C3:7927` / `6639` / `0738`、Wi-Fi 7） | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>実験的、1 枚で実機検証</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz 同時 Wi-Fi（実験的）/ オンデマンド | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | オンデマンド | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>実機未検証</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>双方向動作、送信は約 0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | オンデマンド | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE（`10EC:8922`、Wi-Fi 7）](../RTL8922AE.md) | オンデマンドのみ | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>実測 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | オンデマンド | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA 確認済み、Apple 未検証</sub> |
+| **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | オンデマンド | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>1 台で実測、双方向 32–40 MB/s</sub> |
 | その他 | — | Qualcomm、Broadcom、Intel BE211、旧 Intel 9260 / 9560（第8–9世代）、USB アダプタ | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **昇格と降格：** 該当基準を満たす実機診断レポートと速度計測を提出すれば昇格（Bronze → Silver → Gold → Platinum → Diamond）します。深刻なリグレッションが長期未修正の場合は降格されることがあります。
@@ -201,7 +202,12 @@ UI 翻訳（繁体字中国語、日本語、韓国語、フランス語、ス�
 
 **GPL-2.0**（[LICENSE](../../LICENSE)）；同梱のサードパーティコンポーネントは各自のライセンスに従います（[詳細](../CREDITS.md#license)）。
 
-nekodrop は独立したオープンソースプロジェクトであり、Apple、Google、Huawei、Intel、MediaTek、Realtek および各スマートフォンメーカーとは無関係で、承認も受けていません。AirDrop、iPhone、iPad、Mac は Apple Inc. の商標、Intel は Intel Corporation の商標、Quick Share や Huawei Share 等は各権利者の商標です。nekodrop は動作中にユーザーモードプロキシ経由で Wi-Fi アダプタを一時的に制御する実験的ソフトウェアであり、無保証（AS IS）で提供されます。
+### 免責事項
+
+- **独立プロジェクトおよび商標について**：nekodrop は独立したオープンソースプロジェクトであり、Apple、Microsoft、Google、Huawei、Xiaomi、OPPO、vivo、Honor、Intel、MediaTek、Realtek その他の端末・チップベンダーとは一切関係がなく、承認や支援も受けていません。AirDrop、iPhone、iPad、Mac は Apple Inc. の商標、Windows は Microsoft Corporation の商標、Intel は Intel Corporation の商標、Quick Share、Huawei Share、Xiaomi Share、LocalSend 等の名称は各権利者に帰属します（互換性説明のためのみ記載）。
+- **相互運用研究と法令遵守**：本プロジェクトは公開済みのオープンソースドライバ・公開プロトコル情報・相互運用性研究のみに基づいて開発されており、秘密保持契約（NDA）下の非公開コードや内部資料は一切含みません。利用者は居住地域の電波法・ネットワーク関連法令を遵守してください。
+- **任意アカウント・プラグイン・配布元の境界**：「連絡先のみ」などの任意サインイン機能は利用者の選択によりローカル端末から公式サービスへ直接接続するものであり、本プロジェクトが認証情報や転送ファイルを収集・保存・中継することはありません。サードパーティ製プラグイン・テーマ、および本リポジトリの [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) 以外から配布されたバイナリはすべて各提供者の責任であり、本プロジェクトとは無関係です。
+- **無保証**：nekodrop は動作中にユーザーモードプロキシ経由で Wi-Fi アダプタを一時的に制御する実験的ソフトウェアであり、GPL-2.0 に基づき無保証（AS IS）で提供されます。利用に伴う通信断、システム不具合、データ損失、互換性問題等のリスクはすべて利用者の自己責任となります。
 
 ## Star 推移
 

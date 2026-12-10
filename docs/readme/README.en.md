@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **Official Download Warning**: The **ONLY** official download source for NekoDrop is [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop has **NO standalone official website**. Third-party sites such as `neko-drop.com` are unauthorized impersonation sites unaffiliated with this project — **do NOT download or run any installer from them**.
+> **Malware / Trojan Warning**: The **ONLY** official download source for NekoDrop is [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop has **NO standalone official website**. **`neko-drop.com` is a malicious fake site distributing malware/trojans** (its 67 MB `NekoDrop.v0.1.1.zip` is a tampered payload that tricks users into bypassing SmartScreen and granting Administrator privileges) — **DO NOT download or run anything from it!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Real hardware demo: iPhone and Windows 11 exchanging native AirDrop over the built-in Intel AX201 while Wi-Fi stays online">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (native AWDL) | iPhone · iPad · Mac | ✅ Native | Appears directly in Apple's AirDrop sheet; **53 MB/s** both ways; supports **Contacts Only** (Apple ID sign-in or Mac cert import) and iOS / iPadOS 26.x |
 | **Android Mutual Transmission Alliance** (MTA v2, experimental) | Tested: OPPO · OnePlus · realme; vivo · Honor untested | ✅ Native | BLE radar discovery & fast bidirectional LAN transfers on the same Wi-Fi, plus a privacy-redacted BLE diagnostic scanner (opt-in) |
-| **Xiaomi Share** (HyperOS / MIUI, experimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Built in | Sign in to a Xiaomi account in NekoDrop once by QR; later PC → phone transfers use native Lyra / mDNS discovery on the same LAN, with no per-transfer QR, ADB or Xiaomi PC Manager. Verified with Xiaomi 12S Ultra and 17 Pro Max while `MiPcContinuity` was stopped; the phone file matched the PC SHA-256. QR receive remains available. Dependency-free phone → PC receive is still limited by HyperOS's Wi-Fi Direct requirement |
+| **Xiaomi Share** (HyperOS / MIUI, experimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Built in | Sign in to a Xiaomi account in NekoDrop once by QR. NekoDrop then uses native Lyra / mDNS for both PC → phone and phone → PC on the same LAN, with no per-transfer QR, ADB or Xiaomi PC Manager. Tested on hardware: PC → phone with Xiaomi 12S Ultra and 17 Pro Max; phone → PC with Xiaomi 12S Ultra and 17 Pro Max. QR receive remains as a fallback for legacy devices |
 | **Google Quick Share** (experimental) | Pixel · Samsung · other Android phones with built-in Quick Share | ✅ Native | Bidirectional on the same LAN; verify the code on both devices before accepting. Set the phone's visibility to Everyone; no Wi-Fi Direct or contacts mode yet (opt-in; report your phone in [#128](../../../../issues/128)) |
 | **Huawei Share** (experimental) | Huawei · HarmonyOS phones and tablets | ✅ Native | Bidirectional on the same LAN; set the phone to Everyone for the first transfer. Built on [anDrop](https://github.com/TakeruF/androp)'s Huawei Share implementation (GPL-3.0); not yet tested with a Huawei device on Windows (opt-in) |
 | **LocalSend** (v2, experimental) | Android · iOS · macOS · Windows · Linux | LocalSend app on peer | Universal LAN fallback with mutual TLS client certificates, sharing the same radar and send UI as AirDrop (opt-in) |
@@ -93,22 +93,22 @@ Uses your laptop or desktop's built-in PCIe / CNVi Wi-Fi card — no external US
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201 (standard Qu/QuZ CNVi, e.g. `43F0`) · AX211 (standard) | Concurrent Wi-Fi / On demand | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203 (Arrow Lake) · AX411 / Killer AX1690 · 9560 · 9462 | Concurrent Wi-Fi / On demand | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | Rare AX201 SoF/HR2 variant ([notes](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Concurrent Wi-Fi / On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Requires manual ch 149 20 MHz</sub> |
+| **Intel** | `iwxradio` | Rare AX201 SoF/HR2 variant ([notes](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Concurrent Wi-Fi / On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Uses 20 MHz on ch 149 automatically</sub> |
 | **Intel** | `iwxradio` | AX211 (Meteor Lake CNVi, `8086:7E40`, Ma) | Concurrent Wi-Fi / On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Single-card test, slow off ch 149</sub> |
 | **Intel** | `iwxradio` | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Concurrent (experimental) / On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Concurrent RX stalls, FW reboot on rejoin</sub> |
-| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | On demand (Concurrent disabled for now) | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Untested on real hardware</sub> |
+| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | On demand (Concurrent disabled for now) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Works both ways; large receives stall</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 GHz Concurrent Wi-Fi / On demand | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 GHz Concurrent Wi-Fi / On demand | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Experimental, single-card test</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 GHz Concurrent Wi-Fi (exp.) / On demand | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | On demand | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Untested on real hardware</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Works both ways; sends at ~0.5 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | On demand | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE (`10EC:8922`, Wi-Fi 7)](../RTL8922AE.md) | On demand only | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>Measured 22–33 MB/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | On demand | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA verified, Apple AirDrop untested</sub> |
-| **Realtek** | `devourer` | RTL8832CU (USB, `2357:0150`, C8852C die) | On demand only (WinUSB takeover, offline while active) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>🧪 Experimental, tier pending</sub> |
+| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | On demand | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>One PC tested, 32–40 MB/s both ways</sub> |
+| **Realtek** | `devourer` | RTL8832CU (USB, `2357:0150`, C8852C die) | On demand only (WinUSB takeover, offline while active) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>🧪 Experimental, two-way tested</sub> |
 | Other | — | Qualcomm, Broadcom, Intel BE211, legacy Intel 9260 / 9560 (8th–9th gen), other USB adapters | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
-> **USB adapters (experimental):** the Realtek RTL8832CU (USB, `2357:0150`) is driven by `nekodrop-radio-rtl.exe --usb 2357:0150` after a WinUSB binding. On-demand only: binding and takeover need administrator rights, the card is offline while AirDrop has it, and it is handed back to the Realtek / TP-Link driver afterwards. iPhone→PC is tested and PC→iPhone is untested, so the tier is a provisional Silver; it becomes Gold once two-way AirDrop is stable and Wi-Fi hand-back works. Other USB adapters still need a port.
+> **USB adapters (experimental):** the Realtek RTL8832CU (USB, `2357:0150`) is driven by `nekodrop-radio-rtl.exe --usb 2357:0150` after a WinUSB binding. On-demand only: binding and takeover need administrator rights, the card is offline while AirDrop has it, and it is handed back to the Realtek / TP-Link driver afterwards. Two-way AirDrop is tested with an iPhone (PC→iPhone ~2.5 MB/s, iPhone→PC ~11 MB/s), so the tier is a provisional Silver; it becomes Gold once TX is stable and Wi-Fi hand-back works. Other USB adapters still need a port.
 
 > **Promotion & demotion:** Any card advances tiers (Bronze → Silver → Gold → Platinum → Diamond) once verified with real-hardware diagnostic reports and throughput measurements meeting that tier's criteria; cards with serious unmaintained regressions may be demoted.
 > Unlisted cards are not supported for AWDL. Full PCI IDs, firmware, and porting guide: **[Card compatibility](../COMPATIBILITY.md)** · **[Card status & porting a new card](../CARDS.md)**.
@@ -205,7 +205,12 @@ Donations are dedicated primarily to subsidizing Wi-Fi card purchases for commun
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); bundled third-party components keep their own licenses ([details](../CREDITS.md#license)).
 
-nekodrop is an independent open-source project, not affiliated with or endorsed by Apple, Google, Huawei, Intel, MediaTek, Realtek, or any smartphone vendor. AirDrop, iPhone, iPad, and Mac are trademarks of Apple Inc.; Intel is a trademark of Intel Corporation; Quick Share, Huawei Share, and other names belong to their respective owners. nekodrop temporarily takes over your Wi-Fi adapter via a user-mode proxy while running. It is experimental software, provided as is, without warranty.
+### Disclaimer
+
+- **Independent Project & Trademarks**: nekodrop is an independent open-source project and is not affiliated with, sponsored by, or endorsed by Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek, or any other device or chipset vendor. AirDrop, iPhone, iPad, and Mac are trademarks of Apple Inc.; Windows is a trademark of Microsoft Corporation; Intel is a trademark of Intel Corporation; Quick Share, Huawei Share, Xiaomi Share, LocalSend, and all other names belong to their respective owners and are used strictly for descriptive compatibility purposes.
+- **Interoperability & Compliance**: This project is built solely from publicly available open-source drivers, public protocol documentation, and interoperability research, and contains no confidential or NDA-restricted vendor source code or internal documentation. Users are responsible for complying with all applicable local radio-frequency, cybersecurity, and legal regulations.
+- **Optional Accounts, Plugins & Distribution**: Optional sign-in features (such as Contacts Only) are strictly opt-in and communicate directly from your local machine to the respective official services; this project does not collect, store, or relay user credentials or transferred files. Third-party plugins, themes, and any binaries distributed outside this repository's official [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) are solely the responsibility of their respective publishers and are unaffiliated with this project.
+- **No Warranty**: nekodrop temporarily takes over your Wi-Fi adapter via a user-mode proxy while running. It is experimental software provided "AS IS" under GPL-2.0 without warranty of any kind, express or implied. You assume all risks of network disruption, system instability, data loss, or compatibility issues arising from its use.
 
 ## Star History
 

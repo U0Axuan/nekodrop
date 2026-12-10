@@ -49,7 +49,7 @@ public sealed partial class Supervisor
         bool unicastKnown = u.Success && long.TryParse(u.Groups[1].Value, out var unicast) && SetUnicast(unicast);
         if (m.Success && long.TryParse(m.Groups[1].Value, out var data))
         {
-            if (data != _awdldRxData)
+            if (_awdldRxData >= 0 && data > _awdldRxData)
             {
                 _lastData = DateTime.UtcNow;
                 if (!unicastKnown) _lastUse = DateTime.UtcNow;
@@ -61,7 +61,7 @@ public sealed partial class Supervisor
     /// <summary>Takes awdld's unicast count, refreshing the last use when it moved.</summary>
     bool SetUnicast(long unicast)
     {
-        if (unicast != _awdldUnicastRx) _lastUse = DateTime.UtcNow;
+        if (_awdldUnicastRx >= 0 && unicast > _awdldUnicastRx) _lastUse = DateTime.UtcNow;
         _awdldUnicastRx = unicast;
         return true;
     }
@@ -97,9 +97,25 @@ public sealed partial class Supervisor
     // appeared (195 frames in flight, "done" frozen); nothing was sent again and the
     // phone could not connect until the user moved the radio by hand. A transmit that
     // stays stuck that long gets the radio restarted, at most every two minutes.
+    // That card stalls within seconds on 149 every time and never on 6, so a second
+    // stall on a 5 GHz channel goes to the start channel and stops following peers to
+    // 5 GHz until the service restarts or the user changes the channel setting.
     readonly TxStallDetector _txStall = new();
     DateTime _txStallRestartAt = DateTime.MinValue;
+    bool _avoid5GHz;
     static readonly TimeSpan TxStallCooldown = TimeSpan.FromMinutes(2);
+
+    /// <summary>The channel to restart on after a stall, or 0 to leave the radio alone.</summary>
+    internal static int TxStallChannel(int channel, int startChannel, int pinChannel, bool again)
+    {
+        if (channel == 0) channel = startChannel;
+        if (!again) return channel;
+        return pinChannel == 0 && channel > 14 && startChannel is > 0 and <= 14 ? startChannel : 0;
+    }
+    // #403, #284: an MT7922 came up normally and transmitted, but heard nothing on any
+    // channel until the PC's power was cut. Only said, not acted on: the radio already
+    // resets the card on every start, and that did not help.
+    readonly RxDeafDetector _rxDeaf = new();
     static readonly System.Text.RegularExpressions.Regex TxStatsLine =
         new(@"^tx: (\d+) submitted, (\d+) done, (\d+) failed", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
@@ -125,10 +141,20 @@ public sealed partial class Supervisor
                 if (_wanted && generation == _launchGen && State == RadioState.On && _txStall.Observe(submitted, done, failed, now))
                 {
                     _txStall.Reset();
-                    if (now - _txStallRestartAt >= TxStallCooldown)
+                    var again = now - _txStallRestartAt < TxStallCooldown;
+                    restartOn = TxStallChannel(_channel, _cfg.StartChannel, _cfg.PinChannel, again);
+                    if (restartOn != 0) _txStallRestartAt = now;
+                    if (again && restartOn != 0)
                     {
-                        _txStallRestartAt = now;
-                        restartOn = _channel == 0 ? _cfg.StartChannel : _channel;
+                        _avoid5GHz = true;
+                        ++_moveGen;
+                        _peerChannel = 0;
+                        _cfg.PeerChannel = 0;
+                        SaveLearnedRadioSettings("transmit stall", _cfg.Save, Say);
+                        Say($"radio: transmit stalled again on channel {_channel}; staying on channel {restartOn}");
+                    }
+                    else if (!again)
+                    {
                         Say($"radio: transmit stalled: {submitted - done - failed} frames without a TX status for {TxStallDetector.Limit.TotalSeconds:0} s; restarting the radio");
                     }
                     else Say("radio: transmit stalled again within two minutes of a restart; leaving it");
@@ -166,6 +192,7 @@ public sealed partial class Supervisor
             {
                 if (!_wanted || generation != _launchGen) return;
                 _txStall.Reset();
+                _rxDeaf.Reset();
                 // The on-demand idle clock starts when the radio is up, not when it was
                 // woken: a slow bring-up (MT7922 waiting for DMA pages, #239) used to use
                 // up the whole idle time, so the card went back 2 s after it was ready.
@@ -201,8 +228,23 @@ public sealed partial class Supervisor
             var i = Array.IndexOf(parts, "addressed");
             if (i > 0 && long.TryParse(parts[i - 1], out var n))
             {
-                if (n != _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
+                if (n > _rxToUs) { _lastData = DateTime.UtcNow; _lastUse = DateTime.UtcNow; }
                 _rxToUs = n;
+            }
+            if (RxDeafDetector.Frames(text, "rx: ") is { } heard)
+            {
+                bool changed;
+                lock (_lock)
+                {
+                    changed = generation == _launchGen && State == RadioState.On && Chip.Kind == ChipKind.Mt792x &&
+                              _rxDeaf.Observe(heard, _channel, DateTime.UtcNow);
+                    if (changed)
+                        Say(_rxDeaf.Deaf
+                            ? "radio: the card is running but has not received a single frame; if there is Wi-Fi nearby it is stuck: " +
+                              "shut the PC down, cut its power for a minute, then start it again (#403)"
+                            : "radio: the card receives frames again");
+                }
+                if (changed) Publish();
             }
             // "... N AWDL action frames": the peer still visits our channel (#122).
             var a = Array.IndexOf(parts, "AWDL");
@@ -211,6 +253,11 @@ public sealed partial class Supervisor
                 if (awdl > _rxAwdl) _lastAwdlHeard = DateTime.UtcNow;
                 _rxAwdl = awdl;
             }
+        }
+        else if (RxDeafDetector.Frames(text, "scan: ") is { } scanned)
+        {
+            lock (_lock)
+                if (generation == _launchGen) _rxDeaf.Scanned(scanned);
         }
         else if (text.Contains("transmitting allowed here", StringComparison.Ordinal))
         {
@@ -253,6 +300,7 @@ public sealed partial class Supervisor
                     {
                         if (_cfg.PinChannel != 0 || generation != _launchGen) break;
                         if (ch == 149) Saw149(name);
+                        if (_avoid5GHz) break;
                         if (_peerChannel != ch)
                         {
                             _peerChannel = ch;
@@ -352,16 +400,21 @@ public sealed partial class Supervisor
                     }
                     if (value == "connected")
                     {
+                        if (_wifi != "connected") _connectedAt = DateTime.UtcNow;
                         _wifiDownSince = DateTime.MaxValue;
                         _wifiError = "";
                         _mtkBackgroundScans = 0;
                     }
-                    else if (_wifi == "connected" || _wifiDownSince == DateTime.MaxValue) _wifiDownSince = DateTime.UtcNow;
+                    else
+                    {
+                        _connectedAt = DateTime.MaxValue;
+                        if (_wifi == "connected" || _wifiDownSince == DateTime.MaxValue) _wifiDownSince = DateTime.UtcNow;
+                    }
                     _wifi = value;
                     if (value == "failed" && _runningStation is { } failed && ReferenceEquals(failed, _net))
                     {
                         var now = DateTime.UtcNow;
-                        var key = (failed.Ssid, failed.Bssid.ToUpperInvariant());
+                        var key = (failed.Ssid, failed.Bssid.ToUpperInvariant(), failed.Channel);
                         if (failed.Bssid != "" && (!_failedAccessPoints.TryGetValue(key, out var until) || until <= now))
                             _failedAccessPoints[key] = now + WifiSelection.FailedApCooldown;
                         // Let the next background scan look at other SSIDs after
@@ -470,4 +523,40 @@ internal sealed class TxStallDetector
     public bool Observe(long submitted, long done, DateTime now) => Observe(submitted, done, 0, now);
 
     public void Reset() => _completed = -1;
+}
+
+/// <summary>
+/// Notices a card that runs but hears nothing (#403). A quiet 5 GHz channel alone is
+/// ordinary, so it also takes a whole scan without a frame, or a 2.4 GHz channel.
+/// </summary>
+internal sealed class RxDeafDetector
+{
+    public static readonly TimeSpan Limit = TimeSpan.FromSeconds(60);
+    DateTime _since = DateTime.MinValue;
+    bool _emptyScan;
+
+    public bool Deaf { get; private set; }
+
+    /// <summary>N in "rx: N frames, ..." or "scan: N frames ...", null for any other line.</summary>
+    public static long? Frames(string text, string prefix) =>
+        text.StartsWith(prefix, StringComparison.Ordinal) && text[prefix.Length..].Split(' ', 3) is [var n, var unit, ..] &&
+        unit.TrimEnd(',') == "frames" && long.TryParse(n, out var frames) ? frames : null;
+
+    public void Scanned(long frames) => _emptyScan = frames == 0;
+
+    /// <summary>`frames` is the radio's total since it started. True when <see cref="Deaf"/> changed.</summary>
+    public bool Observe(long frames, int channel, DateTime now)
+    {
+        var was = Deaf;
+        if (frames > 0) { _since = DateTime.MinValue; Deaf = false; }
+        else if (_since == DateTime.MinValue) _since = now;
+        else if (now - _since >= Limit && (_emptyScan || channel is > 0 and <= 14)) Deaf = true;
+        return Deaf != was;
+    }
+
+    public void Reset()
+    {
+        _since = DateTime.MinValue;
+        _emptyScan = Deaf = false;
+    }
 }

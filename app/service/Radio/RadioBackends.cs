@@ -78,7 +78,7 @@ public enum RadioOptions
     CoexPlan = 2,
     /// <summary>radio --he80 and awdld -H -M 1500</summary>
     HighThroughput = 4,
-    /// <summary>sta.conf ba=1 (Intel only; the MediaTek stations always have it) and tap_writers=2 (every station)</summary>
+    /// <summary>sta.conf ba=1 (Intel only; the MediaTek stations always have it) and tap_writers=1 (every station)</summary>
     DataPlaneAccel = 8,
     /// <summary>sta.conf he=1 (Intel station only; the MediaTek stations are not Wi-Fi 6 capable)</summary>
     StationWifi6 = 16,
@@ -121,6 +121,9 @@ public sealed record ChipTraits
     public bool LiveStationModeSwitch { get; init; }
     /// <summary>A running Wi-Fi scan is let finish before the radio stops (MT7921/MT7922, #54).</summary>
     public bool FinishScanBeforeStop { get; init; }
+    /// <summary>The radio receives one spatial stream, so awdld must not announce two: a peer's
+    /// two-stream frames are all lost and only its slow retries arrive (MT7902, #354).</summary>
+    public bool SingleStream { get; init; }
 }
 
 /// <summary>

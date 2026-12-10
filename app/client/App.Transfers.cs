@@ -68,7 +68,7 @@ public sealed partial class App
     /// <summary>The engine's events and stderr, kept in %LocalAppData%\nekodrop\engine.log (1 MB, one old copy).</summary>
     /// <summary>
     /// A module's call (docs/MODULE-GUIDE.md), already checked against its
-    /// permissions: notify, open_url (the user agrees each time), clipboard, read_clipboard.
+    /// permissions: notify, open_url (the user agrees each time), clipboard, read_clipboard, show_dialog.
     /// </summary>
     void OnPluginCall(PluginBridgeEngine engine, string name, JsonObject args, long seq)
     {
@@ -85,8 +85,8 @@ public sealed partial class App
             {
                 var title = Str("title", 64);
                 if (title.Length == 0) { engine.Reply(seq, false, "title is missing"); return; }
-                Shell.PluginToast(who, title, Str("text", 256));
-                engine.Reply(seq, true);
+                var error = Shell.PluginToast(who, title, Str("text", 256));
+                engine.Reply(seq, error is null, error is null ? null : "not shown: " + error);
                 return;
             }
             case "open_url":
@@ -122,10 +122,39 @@ public sealed partial class App
                 catch (ExternalException) { engine.Reply(seq, false, "the clipboard is busy"); }
                 return;
             }
+            case "show_dialog":
+                ShowModuleDialog(engine, ModuleDialog.Parse(args), seq);
+                return;
             default:
                 engine.Reply(seq, false, "unknown call");
                 return;
         }
+    }
+
+    readonly Dictionary<PluginBridgeEngine, ModuleDialogWindow> _moduleDialogs = [];
+
+    /// <summary>Not modal: nekodrop and other modules go on while it waits. The engine allows one a module.</summary>
+    void ShowModuleDialog(PluginBridgeEngine engine, ModuleDialog dialog, long seq)
+    {
+        var window = new ModuleDialogWindow(engine.Manifest.DisplayName, dialog);
+        _moduleDialogs[engine] = window;
+        window.Closed += (_, _) =>
+        {
+            // Removed already: the module ended (CloseModuleDialog).
+            if (!_moduleDialogs.Remove(engine)) { engine.DialogGone(); return; }
+            engine.DialogDone(seq, window.Pressed, dialog.Input is null ? null : window.InputValue);
+            if (!window.Blocked) return;
+            try { PluginPermissions.SetAllowed(engine.Manifest.Id, PluginPermissions.Dialog, false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { EngineLog($"plugin {engine.Manifest.Id}: could not save its permissions: {e.Message}"); return; }
+            Protocols.Apply(Settings);
+        };
+        window.Show();
+    }
+
+    void CloseModuleDialog(PluginBridgeEngine engine)
+    {
+        if (_moduleDialogs.Remove(engine, out var window)) window.Close();
     }
 
     public void AddHistory(TransferRecord record) => AddHistoryBatch([record]);
@@ -186,6 +215,7 @@ public sealed partial class App
         d.ConfirmCancel = false;
         d.Ask = null;
         if (d.ForAsk) Model.Devices.Remove(d);
+        else if (d.Stale && !d.Busy) d.Status = L.T("dev.staleWaiting");
     }
 
     /// <summary>Cancels the active send or receive on a device across AirDrop, MTA, and LocalSend.</summary>
@@ -280,6 +310,28 @@ public sealed partial class App
             OnEngine(new() { ["event"] = "send", ["id"] = id, ["state"] = "failed", ["reason"] = "AirDrop engine unavailable" });
     }
 
+    static string OutgoingSummary(IReadOnlyList<string> files)
+    {
+        var first = files.Count > 0 ? SendRules.Name(files[0]) : L.T("what.some");
+        return files.Count <= 1 ? first : L.F("send.summary", first, files.Count, files.Count - 1);
+    }
+
+    void RecordOutgoing(IReadOnlyList<string> files, string peer, string status, string detail)
+    {
+        if (files.Count > 0 && files.All(SendRules.IsSendableUrl))
+            AddHistoryBatch(TransferHistory.SentLinks(files, peer, status, detail));
+        else AddHistory(new TransferRecord
+        {
+            Direction = "sent",
+            Peer = peer,
+            Name = OutgoingSummary(files),
+            Paths = [.. files],
+            Bytes = MediaHelper.SumBytes(files),
+            Status = status,
+            Error = detail,
+        });
+    }
+
     /// <summary>
     /// A file that cannot be sent gets the app's own warning card, with the
     /// reason and the accepted object type, instead of a Win32 message box or
@@ -293,10 +345,12 @@ public sealed partial class App
     }
 
     async Task HandleStoredAsync(string id, string from, string folder, List<string> names,
-                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo)
+                                 Dictionary<string, string> livePairs, HashSet<string> pairedMovies, string? askIcon, RelayEnd? relayTo,
+                                 Dictionary<string, FileTimestampSet>? wireTimes = null)
     {
         var convertHeic = Settings.AutoConvertHeic;
         var autoCopyText = Settings.AutoCopyReceivedText;
+        var preserveTimestamps = Settings.PreserveTimestamps;
         var built = await Task.Run(() =>
         {
             var records = new List<TransferRecord>();
@@ -306,6 +360,28 @@ public sealed partial class App
             {
                 var rawPath = Path.Combine(folder, name);
                 DownloadMarker.MarkPath(rawPath, folder);
+                if (preserveTimestamps && MediaHelper.IsInsideFolder(rawPath, folder) &&
+                    !rawPath.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+                {
+                    FileTimestampSet wt = default;
+                    wireTimes?.TryGetValue(name, out wt);
+                    FileTimestamps.ApplyReceived(rawPath, wt);
+                }
+            }
+            if (preserveTimestamps)
+            {
+                foreach (var (stillName, movName) in livePairs)
+                {
+                    var stillPath = Path.Combine(folder, stillName);
+                    var movPath = Path.Combine(folder, movName);
+                    if (!MediaHelper.IsInsideFolder(stillPath, folder) || !MediaHelper.IsInsideFolder(movPath, folder) ||
+                        !File.Exists(stillPath) || !File.Exists(movPath)) continue;
+                    var stillMod = File.GetLastWriteTimeUtc(stillPath);
+                    var movMod = File.GetLastWriteTimeUtc(movPath);
+                    if (Math.Abs((DateTime.UtcNow - movMod).TotalMinutes) < 2.0 &&
+                        (movMod - stillMod) > TimeSpan.FromMinutes(3))
+                        FileTimestamps.CopyFromFile(stillPath, movPath);
+                }
             }
             foreach (var name in names)
             {
@@ -320,6 +396,8 @@ public sealed partial class App
                 {
                     if (MediaHelper.TryConvertHeicToJpg(full, out var jpgPath, out var convErr))
                     {
+                        DownloadMarker.MarkPath(jpgPath, folder);
+                        if (preserveTimestamps) FileTimestamps.CopyFromFile(full, jpgPath);
                         EngineLog($"heic: converted {name} -> {Path.GetFileName(jpgPath)}");
                         paths.Add(jpgPath);
                         convertedHeic[full] = jpgPath;

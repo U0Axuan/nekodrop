@@ -34,19 +34,48 @@ inline unsigned block80_first(unsigned ch) {
   return 0;
 }
 
-/* The peer's 16-slot channel sequence (TLV 18) from an AWDL action frame
- * without FCS: one channel number per slot. */
+/* Parses a 16-slot channel sequence body (6-byte header + 16 entries) across
+ * OWL's SIMPLE (0), LEGACY (1) and OPCLASS (3) encodings. */
+inline bool parse_chanseq_body(const uint8_t *val, size_t size, uint8_t out[16]) {
+  if (!val || size < 6 || val[0] != 15 || val[2] != 0) return false;
+  const uint8_t encoding = val[1];
+  if (encoding == 0) {
+    if (size < 6 + 16) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + n];
+    return true;
+  }
+  if (encoding == 1) {
+    if (size < 6 + 32) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + 2 * n + 1];
+    return true;
+  }
+  if (encoding == 3) {
+    if (size < 6 + 32) return false;
+    for (unsigned n = 0; n < 16; ++n) out[n] = val[6 + 2 * n];
+    return true;
+  }
+  return false;
+}
+
+/* The peer's 16-slot channel sequence (TLV 18, or embedded in TLV 4) from an
+ * AWDL action frame without FCS: one channel number per slot. */
 inline bool peer_sequence(const uint8_t *frame, size_t length, uint8_t out[16]) {
   if (!frame || length < 40) return false;
+  bool fallback = false;
+  uint8_t embedded[16]{};
   for (size_t i = 40; i + 3 <= length;) {
     const size_t value = size_t(frame[i + 1]) | size_t(frame[i + 2]) << 8;
     if (i + 3 + value > length) return false;
-    if (frame[i] == 18) {
-      if (value < 6 + 32) return false;
-      for (unsigned n = 0; n < 16; ++n) out[n] = frame[i + 3 + 6 + 2 * n];
-      return true;
+    if (frame[i] == 18 && parse_chanseq_body(frame + i + 3, value, out)) return true;
+    if (frame[i] == 4 && value >= 32 + 22 && !fallback &&
+        parse_chanseq_body(frame + i + 3 + 32, value - 32, embedded)) {
+      fallback = true;
     }
     i += 3 + value;
+  }
+  if (fallback) {
+    std::memcpy(out, embedded, 16);
+    return true;
   }
   return false;
 }
@@ -267,12 +296,96 @@ inline bool ba_rx_idle_retire_applicable(bool mld_multi_peer, uint64_t opened_us
   return !mld_multi_peer && ba_rx_session_idle(opened_us, last_rx_us, now_us);
 }
 
+/* Single-peer path: the firmware holds one peer station for Block Ack, and
+ * opening a session for a second peer removes the first one's without telling
+ * it. An iPhone in the middle of an upload then kept sending aggregates that
+ * nobody acknowledged, and the transfer crawled until the 60 s idle close
+ * (#377: another Apple device asks about every 11 s). While the owner uploads,
+ * other peers are declined; they send unaggregated, which is enough for
+ * Discover and Ask. */
+struct BaRxOwner {
+  static constexpr unsigned kBulkFrames = 64;    /* in one window: an upload, not Discover or Ask */
+  static constexpr uint64_t kWindowUS = 1000000;
+  static constexpr uint64_t kHoldUS = 3000000;   /* after the last busy window */
+
+  uint8_t peer[6] = {};
+  bool known = false;
+  unsigned frames = 0;
+  uint64_t window_us = 0, hold_until_us = 0;
+
+  void opened(const uint8_t *p) {
+    if (known && std::memcmp(peer, p, 6) == 0) return;
+    *this = {};
+    std::memcpy(peer, p, 6);
+    known = true;
+  }
+  /* A unicast data frame from `p`. */
+  void data(const uint8_t *p, uint64_t now_us) {
+    if (!known || std::memcmp(peer, p, 6) != 0) return;
+    if (!frames || now_us - window_us >= kWindowUS) {
+      frames = 0;
+      window_us = now_us;
+    }
+    if (++frames >= kBulkFrames) hold_until_us = now_us + kHoldUS;
+  }
+  bool keeps_out(const uint8_t *p, uint64_t now_us) const {
+    return known && std::memcmp(peer, p, 6) != 0 && now_us < hold_until_us;
+  }
+};
+
 inline bool want_promiscuous(bool asking_tx_ba, bool agreed_tx_ba, bool any_rx_ba,
-                             bool peer_station_active = false) {
+                             bool peer_station_active = false,
+                             bool same_channel_station = false) {
+  /* On the station's own channel IN_PROMISC steals the station's unicast
+   * encrypted frames (status 0x071b, no hardware ACK; ForbiddenItlwm iface108). */
+  if (same_channel_station) return false;
   if (asking_tx_ba) return true;
   if (agreed_tx_ba || any_rx_ba || peer_station_active) return false;
   return true;
 }
+
+/* Bounded receive windows (<= 250 ms every kRetryAsks once ask #2 is sent,
+ * gated on the peer not being scheduled off-channel) when the Wi-Fi station
+ * shares the listener's channel: iOS can answer ADDBA with a non-AWDL BSSID
+ * (ForbiddenItlwm PR #47), which ACCEPT_GRP alone filters out, and on 2.4 GHz
+ * channel 6 iOS spends up to 6 contiguous slots (384 ms) off-channel on 149 so
+ * a single one-shot 250 ms window on ask #2 can land inside an off-channel gap
+ * before the peer schedule phase calibrates. */
+struct SameChannelProbe {
+  static constexpr uint64_t kWindowUS = 250000;
+  static constexpr unsigned kRetryAsks = 4;
+  uint8_t tried_token = 0;
+  unsigned last_bucket = ~0u;
+  uint64_t until_us = 0;
+
+  void reset() {
+    last_bucket = ~0u;
+    until_us = 0;
+  }
+
+  bool active(bool same_channel_sta, bool asking_tx_ba, uint8_t token, unsigned asks,
+              uint64_t now_us, bool peer_away = false) {
+    if (!same_channel_sta || !asking_tx_ba) {
+      until_us = 0;
+      if (!asking_tx_ba) last_bucket = ~0u;
+      return false;
+    }
+    if (last_bucket != ~0u && token != tried_token) {
+      last_bucket = ~0u;
+      until_us = 0;
+    }
+    if (peer_away) return false;
+    if (asks >= 2) {
+      const unsigned bucket = (asks - 2) / kRetryAsks;
+      if (bucket != last_bucket) {
+        last_bucket = bucket;
+        tried_token = token;
+        until_us = now_us + kWindowUS;
+      }
+    }
+    return until_us > now_us;
+  }
+};
 
 /* ------------------------------------------------------- send policy */
 

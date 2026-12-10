@@ -19,7 +19,6 @@
 #include "../src/coex_plan.h"
 #include "../src/sta_yield.h"
 #include "../src/crypto.h"
-#include "../src/iwx_rx_ba.h"
 #include "../src/rx_reorder.h"
 #include "../src/wpa3.h"
 #include "../src/sta_he.h"
@@ -148,7 +147,8 @@ int main(int argc, char **argv) {
       {0xA840, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz/FM, late listener */
       {0xA840, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM */
       {0xA840, 0x460, 0x0010a000, nullptr, true, true, true, false},                            /* BE201 with HR radio */
-      {0xA840, 0x460, 0x0010d000, nullptr, true, true, true, false},                            /* BE201 with GF radio */
+      {0xA840, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Lunar Lake (#383) */
+      {0xA840, 0x4B0, 0x2010d000, nullptr, true, true, true, false},                            /* Bz_W with GF radio */
       {0x7E40, 0x444, 0x0010d000, "iwlwifi-ma-b0-gf-a0-89.ucode", true, false, true, false},    /* AX211 on Meteor Lake (Ma) */
       {0x7E40, 0x441, 0x0010a100, "iwlwifi-ma-b0-hr-b0-89.ucode", true, false, true, false},    /* AX201 on Meteor Lake (Ma/HR2, #331) */
       {0x7E40, 0x444, 0x1010d000, nullptr, true, false, true, false},                           /* Ma with GF4: not yet */
@@ -588,6 +588,33 @@ int main(int argc, char **argv) {
     CHECK(!awdl::want_promiscuous(false, true, false), "agreed TX BA keeps promiscuous off");
     CHECK(!awdl::want_promiscuous(false, false, false, true), "active peer BA station keeps promiscuous off");
     CHECK(awdl::want_promiscuous(true, false, true), "asking for TX BA keeps promiscuous on for ADDBA response (#4)");
+    CHECK(!awdl::want_promiscuous(false, false, false, false, true) &&
+              !awdl::want_promiscuous(true, false, false, false, true),
+          "same-channel Wi-Fi station keeps continuous listener IN_PROMISC off (iface108)");
+    CHECK(radio::can_share_station_binding(true, true, 149, 149, radio::kChannelActiveFlag) &&
+              radio::can_share_station_binding(true, true, 6, 6, 0) &&
+              !radio::can_share_station_binding(true, true, 44, 44, 0) &&
+              !radio::can_share_station_binding(true, true, 149, 36, radio::kChannelActiveFlag) &&
+              !radio::can_share_station_binding(false, true, 149, 149, radio::kChannelActiveFlag) &&
+              !radio::can_share_station_binding(true, false, 149, 149, radio::kChannelActiveFlag),
+          "station shares listener binding only on the same active channel");
+    {
+      awdl::SameChannelProbe probe;
+      CHECK(!probe.active(true, true, 1, 1, 1000), "same-channel probe waits for the first ask before opening");
+      CHECK(!probe.active(true, true, 1, 2, 50000, true),
+            "same-channel probe defers opening while peer schedule marks peer away");
+      CHECK(probe.active(true, true, 1, 2, 100000, false) && probe.active(true, true, 1, 3, 250000, false),
+            "same-channel probe opens one <= 250 ms receive window once peer is on-channel at ask #2");
+      CHECK(!probe.active(true, true, 1, 3, 260000, true),
+            "same-channel probe yields while peer transitions off-channel");
+      CHECK(!probe.active(true, true, 1, 4, 100000 + awdl::SameChannelProbe::kWindowUS) &&
+                !probe.active(true, true, 1, 5, 500000),
+            "same-channel probe closes after 250 ms and stays closed across remaining asks in the bucket");
+      CHECK(probe.active(true, true, 1, 2 + awdl::SameChannelProbe::kRetryAsks, 700000),
+            "same-channel probe reopens a fresh <= 250 ms window on the next retry bucket (e.g. 2.4 GHz ch 6)");
+      CHECK(probe.active(true, true, 2, 2, 1000000), "same-channel probe allows a new window for a new dialog token");
+      CHECK(!probe.active(true, false, 2, 2, 1010000), "same-channel probe closes immediately once asking ends");
+    }
     CHECK(!awdl::ba_rx_session_idle(1000000, 0, 60000000), "RX BA session stays open across a 59 s pause");
     CHECK(awdl::ba_rx_session_idle(1000000, 0, 61000000), "RX BA session with no data expires after 60 s");
     CHECK(!awdl::ba_rx_session_idle(1000000, 50000000, 109000000), "recent RX unicast data extends RX BA session");
@@ -596,6 +623,25 @@ int main(int argc, char **argv) {
           "60 s idle RX BA retirement runs on single-peer path");
     CHECK(!awdl::ba_rx_idle_retire_applicable(true, 1000000, 0, 61000000),
           "60 s idle RX BA retirement skipped on MLD multi-peer path");
+
+    /* Two Apple devices and one firmware Block Ack station (#377). */
+    const uint8_t ba_a[6] = {2, 0, 0, 0, 0, 1}, ba_b[6] = {2, 0, 0, 0, 0, 2};
+    awdl::BaRxOwner ba_own;
+    CHECK(!ba_own.keeps_out(ba_b, 1000000), "no RX BA owner: any peer may open a session");
+    ba_own.opened(ba_a);
+    CHECK(!ba_own.keeps_out(ba_b, 1000000), "an idle RX BA owner gives way to another peer");
+    for (unsigned k = 0; k < awdl::BaRxOwner::kBulkFrames - 1; k++) ba_own.data(ba_a, 2000000 + k);
+    CHECK(!ba_own.keeps_out(ba_b, 2100000), "a few frames (Discover, Ask) do not hold the RX BA station");
+    ba_own.data(ba_a, 2100000);
+    CHECK(ba_own.keeps_out(ba_b, 2100001), "an upload holds the RX BA station against another peer");
+    CHECK(!ba_own.keeps_out(ba_a, 2100001), "the uploading peer may renew its own session");
+    for (unsigned k = 0; k < 200; k++) ba_own.data(ba_b, 4000000 + k);
+    CHECK(ba_own.keeps_out(ba_b, 2100000 + awdl::BaRxOwner::kHoldUS - 1), "the hold lasts over a short pause");
+    CHECK(!ba_own.keeps_out(ba_b, 2100000 + awdl::BaRxOwner::kHoldUS), "another peer's data does not extend the hold");
+    ba_own.data(ba_a, 9000000);
+    CHECK(!ba_own.keeps_out(ba_b, 9000001), "one late frame does not hold the station again");
+    ba_own.opened(ba_b);
+    CHECK(!ba_own.keeps_out(ba_a, 9000002), "a new owner starts without a hold");
 
     awdl::RateLadder rl;
     for (int k = 0; k < 16; k++) rl.note(true, false);
@@ -789,64 +835,7 @@ int main(int argc, char **argv) {
     CHECK(sta_tx::host_queue_full(sta_tx::kHostQueueLimit), "TX policy: the limit is full");
   }
 
-  /* Intel station RX Block Ack reordering (PR #93). */
-  {
-    iwx::RxBaReorder ba;
-    const uint8_t ap[6] = {0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
-    const uint8_t me[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
-    std::vector<uint16_t> out;
-    const auto emit = [&](const RxFrame &f) {
-      const uint16_t sc = static_cast<uint16_t>(f.data[22] | (f.data[23] << 8));
-      out.push_back(static_cast<uint16_t>((sc >> 4) & 0x0fffu));
-    };
-    const auto make_qos = [&](uint16_t seq, uint8_t tid) {
-      std::vector<uint8_t> buf(32, 0);
-      buf[0] = 0x88; /* QoS Data */
-      std::memcpy(buf.data() + 4, me, 6);
-      std::memcpy(buf.data() + 10, ap, 6);
-      const uint16_t sc = static_cast<uint16_t>(seq << 4);
-      buf[22] = static_cast<uint8_t>(sc);
-      buf[23] = static_cast<uint8_t>(sc >> 8);
-      buf[24] = tid & 0x0fu;
-      return buf;
-    };
-    ba.on_addba(ap, 0, 10, 64, 1000, emit);
-    auto f10 = make_qos(10, 0), f12 = make_qos(12, 0), f11 = make_qos(11, 0), f14 = make_qos(14, 0);
-    auto wrap = [](const std::vector<uint8_t> &b) {
-      RxFrame r{};
-      r.data = b.data();
-      r.len = b.size();
-      return r;
-    };
-    CHECK(ba.process(wrap(f10), 1100, emit) && out.size() == 1 && out[0] == 10, "STA RX BA emits in-order SSN immediately");
-    CHECK(ba.process(wrap(f12), 1200, emit) && out.size() == 1, "STA RX BA buffers out-of-order seq 12");
-    CHECK(ba.process(wrap(f12), 1250, emit) && out.size() == 1, "STA RX BA suppresses duplicate seq 12");
-    CHECK(ba.process(wrap(f11), 1300, emit) && out.size() == 3 && out[1] == 11 && out[2] == 12,
-          "STA RX BA drains 11 and 12 in order once 11 arrives");
-    CHECK(ba.process(wrap(f14), 2000, emit) && out.size() == 3, "STA RX BA buffers seq 14 with gap at 13");
-    ba.flush_expired(2000 + iwx::RxBaReorder::kStallTimeoutUs + 1, emit);
-    CHECK(out.size() == 4 && out[3] == 14, "STA RX BA flushes stalled seq 14 after 40 ms timeout");
-    CHECK(ba.timeouts() == 1, "STA RX BA counts a reorder timeout");
-    /* Head is 15 now. Within one window behind: a duplicate, dropped. */
-    auto f5 = make_qos(5, 0);
-    CHECK(ba.process(wrap(f5), 2100, emit) && out.size() == 4, "STA RX BA drops a duplicate within one window");
-    /* Far behind (the sender renumbered): delivered, and the window follows it. */
-    auto f3000 = make_qos(3000, 0), f3001 = make_qos(3001, 0);
-    CHECK(ba.process(wrap(f3000), 2200, emit) && out.size() == 5 && out[4] == 3000,
-          "STA RX BA resyncs to a frame far behind the window instead of dropping it");
-    CHECK(ba.process(wrap(f3001), 2300, emit) && out.size() == 6 && out[5] == 3001,
-          "STA RX BA continues in order after a resync");
-    CHECK(ba.resyncs() == 1, "STA RX BA counts the resync");
-    /* A session idle for over 5 s starts again at its next frame, even one
-     * that would look like a duplicate. */
-    auto f2990 = make_qos(2990, 0);
-    CHECK(ba.process(wrap(f2990), 2300 + iwx::RxBaReorder::kIdleResyncUs + 1, emit) && out.size() == 7 &&
-              out[6] == 2990,
-          "STA RX BA resyncs an idle session at its next frame");
-    ba.on_delba(ap, 0, emit);
-  }
-
-  /* Intel AWDL MQ-RX / MLD BAID hardware descriptor reordering (RxReorder). */
+  /* Intel MQ-RX / BAID hardware descriptor reordering (RxReorder: AWDL + Station). */
   {
     std::vector<uint16_t> out;
     RxReorder ro([&](const RxFrame &f) {
@@ -873,47 +862,72 @@ int main(int argc, char **argv) {
              (uint32_t(nssn) & 0xfffu);
     };
     auto f100 = make_qos(100), f101 = make_qos(101), f102 = make_qos(102), f104 = make_qos(104), f105 = make_qos(105);
-    /* Unopened BAIDs (e.g. non-MLD station BAID or invalid 0x7f) pass straight through. */
+    /* Unopened BAIDs (e.g. invalid 0x7f) pass straight through. */
     CHECK(!ro.frame(wrap(f100), rdata(0x7f, 100, 101), false, true, 1000) &&
               !ro.frame(wrap(f100), rdata(5, 100, 101), false, true, 1000) && out.empty(),
-          "AWDL RxReorder leaves unopened and invalid BAIDs untouched");
+          "RxReorder leaves unopened and invalid BAIDs untouched");
     ro.open(2, 100, 64);
-    /* In-order frame at head_sn is delivered immediately through the callback without buffering. */
-    CHECK(ro.frame(wrap(f100), rdata(2, 100, 101), false, true, 1000) && out.size() == 1 && out[0] == 100 &&
-              ro.stats().in_order == 1 && ro.stats().held == 0,
-          "AWDL RxReorder delivers in-order A-MPDU subframes immediately");
-    /* Out-of-order subframe 102 (hole at 101, NSSN still 101) is buffered. */
-    CHECK(ro.frame(wrap(f102), rdata(2, 102, 101), false, true, 1100) && out.size() == 1 && ro.stats().held == 1,
-          "AWDL RxReorder holds out-of-order subframe behind missing SN");
-    /* Retransmitted missing subframe 101 with NSSN=103 releases 101 and 102 in order. */
-    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103), false, true, 1200) && out.size() == 3 && out[1] == 101 &&
-              out[2] == 102,
-          "AWDL RxReorder releases buffered subframes in sequence order once hole fills");
-    /* Duplicate L2 retransmission flagged OLD_SN by firmware is dropped instead of reaching TCP. */
-    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103, true), false, true, 1250) && out.size() == 3 &&
+    /* Hardware-split A-MSDU subframes share one SN and must all be delivered without dropping subframe #2. */
+    CHECK(ro.frame(wrap(f100), rdata(2, 100, 101), true, false, 1000) &&
+              ro.frame(wrap(f100), rdata(2, 100, 101), true, true, 1001) &&
+              out.size() == 2 && out[0] == 100 && out[1] == 100 &&
+              ro.stats().in_order == 2 && ro.stats().held == 0,
+          "RxReorder delivers all hardware-split A-MSDU subframes sharing one SN");
+    /* Out-of-order subframe 102 (hole at 101, NSSN still 101) is buffered, and non-A-MSDU duplicate 102 is dropped. */
+    CHECK(ro.frame(wrap(f102), rdata(2, 102, 101), false, true, 1100) && out.size() == 2 && ro.stats().held == 1,
+          "RxReorder holds out-of-order subframe behind missing SN");
+    CHECK(ro.frame(wrap(f102), rdata(2, 102, 101), false, true, 1120) && out.size() == 2 && ro.stats().held == 1 &&
               ro.stats().dropped_old == 1,
-          "AWDL RxReorder drops duplicate L2 retransmissions marked BA_OLD_SN");
+          "RxReorder suppresses duplicate non-A-MSDU retransmission in reorder buffer");
+    /* Retransmitted missing subframe 101 with NSSN=103 releases 101 and 102 in order. */
+    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103), false, true, 1200) && out.size() == 4 && out[2] == 101 &&
+              out[3] == 102,
+          "RxReorder releases buffered subframes in sequence order once hole fills");
+    /* Duplicate L2 retransmission flagged OLD_SN OR behind head_sn without OLD_SN is dropped without rewinding head_sn. */
+    CHECK(ro.frame(wrap(f101), rdata(2, 101, 103, true), false, true, 1250) &&
+              ro.frame(wrap(f101), rdata(2, 101, 102, false), false, true, 1260) && out.size() == 4 &&
+              ro.stats().dropped_old == 3,
+          "RxReorder drops stale behind-head retransmissions even without BA_OLD_SN");
     /* BAR / FRAME_RELEASE advances NSSN across a permanently lost frame (103). */
-    CHECK(ro.frame(wrap(f104), rdata(2, 104, 103), false, true, 2000) && out.size() == 3,
-          "AWDL RxReorder buffers 104 behind hole at 103");
+    CHECK(ro.frame(wrap(f104), rdata(2, 104, 103), false, true, 2000) && out.size() == 4,
+          "RxReorder buffers 104 behind hole at 103");
     ro.release(2, 105);
-    CHECK(out.size() == 4 && out[3] == 104 && ro.stats().notifications == 1,
-          "AWDL RxReorder flushes up to NSSN on FRAME_RELEASE / BAR_FRAME_RELEASE");
+    CHECK(out.size() == 5 && out[4] == 104 && ro.stats().notifications == 1,
+          "RxReorder flushes up to NSSN on FRAME_RELEASE / BAR_FRAME_RELEASE");
     /* Timeout expiration flushes stalled frames after 100 ms, and close() flushes remaining on DELBA. */
     auto f106 = make_qos(106), f107 = make_qos(107);
-    CHECK(ro.frame(wrap(f106), rdata(2, 106, 105), false, true, 3000) && out.size() == 4,
-          "AWDL RxReorder holds 106 behind gap at 105");
-    CHECK(ro.frame(wrap(f107), rdata(2, 107, 105), false, true, 3000) && out.size() == 4,
-          "AWDL RxReorder holds 107 behind gap at 105");
+    CHECK(ro.frame(wrap(f106), rdata(2, 106, 105), false, true, 3000) && out.size() == 5,
+          "RxReorder holds 106 behind gap at 105");
+    CHECK(ro.frame(wrap(f107), rdata(2, 107, 105), false, true, 3000) && out.size() == 5,
+          "RxReorder holds 107 behind gap at 105");
     ro.expire(3000 + RxReorder::kTimeoutUs + 1);
-    CHECK(out.size() == 6 && out[4] == 106 && out[5] == 107 && ro.stats().timed_out == 2,
-          "AWDL RxReorder expires stalled subframes after 100 ms");
+    CHECK(out.size() == 7 && out[5] == 106 && out[6] == 107 && ro.stats().timed_out == 2,
+          "RxReorder expires stalled subframes after 100 ms");
     auto f109 = make_qos(109);
-    CHECK(ro.frame(wrap(f109), rdata(2, 109, 108), false, true, 200000) && out.size() == 6,
-          "AWDL RxReorder holds 109 before session teardown");
+    CHECK(ro.frame(wrap(f109), rdata(2, 109, 108), false, true, 200000) && out.size() == 7,
+          "RxReorder holds 109 before session teardown");
     ro.close(2);
-    CHECK(out.size() == 7 && out[6] == 109 && !ro.is_open(2),
-          "AWDL RxReorder flushes remaining frames on session close");
+    CHECK(out.size() == 8 && out[7] == 109 && !ro.is_open(2),
+          "RxReorder flushes remaining frames on session close");
+  }
+
+  /* AWDL TLV 18 channel sequence encodings (SIMPLE=0, LEGACY=1, OPCLASS=3). */
+  {
+    std::vector<uint8_t> mif(40 + 3 + 6 + 32, 0);
+    mif[40] = 18;
+    mif[41] = 38;
+    mif[42] = 0;
+    mif[43] = 15; /* count - 1 */
+    mif[44] = 1;  /* LEGACY encoding: [flags, channel] */
+    mif[45] = 0;
+    for (unsigned n = 0; n < 16; ++n) {
+      mif[49 + 2 * n] = 0x2b; /* flags byte (= 43, NOT channel!) */
+      mif[49 + 2 * n + 1] = (n & 7) < 6 ? 149 : 6;
+    }
+    uint8_t seq[16] = {};
+    CHECK(awdl::peer_sequence(mif.data(), mif.size(), seq) && seq[0] == 149 && seq[6] == 6 &&
+              awdl::peer_channel(seq) == 149,
+          "AWDL peer_sequence decodes LEGACY [flags, channel] TLV 18 properly");
   }
 
   /* Experimental Wi-Fi 6 station: our HE Capabilities, the AP's elements and
@@ -1022,6 +1036,45 @@ int main(int argc, char **argv) {
     sum += 17u + ulen;
     sum = sta_mac_nat::csum_add(sum, dhcp.data() + 20, ulen);
     CHECK(sta_mac_nat::csum_fold(sum) == 0, "MAC NAT: DHCPv4 TX UDP checksum valid");
+
+    /* DHCPv4 broadcast-flag fallback for campus/captive-portal relays. */
+    std::vector<uint8_t> disc(20 + 8 + 256, 0);
+    disc[0] = 0x45;
+    disc[9] = 17;
+    disc[16] = 255; disc[17] = 255; disc[18] = 255; disc[19] = 255;
+    const uint16_t ulen2 = 8 + 256;
+    disc[20] = 0; disc[21] = 68; disc[22] = 0; disc[23] = 67;
+    disc[24] = static_cast<uint8_t>(ulen2 >> 8); disc[25] = static_cast<uint8_t>(ulen2);
+    disc[26] = 0xab; disc[27] = 0xcd;
+    uint8_t *bp2 = disc.data() + 28;
+    bp2[0] = 1; bp2[1] = 1; bp2[2] = 6;
+    std::memcpy(bp2 + 28, win_mac, 6);
+    bp2[236] = 0x63; bp2[237] = 0x82; bp2[238] = 0x53; bp2[239] = 0x63;
+    bp2[240] = 53; bp2[241] = 1; bp2[242] = 1; /* DISCOVER */
+    bp2[243] = 255;
+
+    bool ciaddr_zero = false;
+    CHECK(sta_mac_nat::dhcp_message_type(disc.data(), disc.size(), true, &ciaddr_zero) == 1 && ciaddr_zero,
+          "DHCP fallback: parses DHCPDISCOVER and zero ciaddr");
+
+    sta_mac_nat::DhcpBroadcastFallback fb;
+    bool latched = false;
+    /* INIT-REBOOT REQUEST #1 followed by DHCPNAK, then DISCOVER #1 (unicast), then DISCOVER #2 (broadcast). */
+    CHECK(!fb.on_tx(3, true, latched) && !latched, "DHCP fallback: initial reboot REQUEST stays unicast");
+    fb.on_rx(6); /* DHCPNAK */
+    CHECK(!fb.on_tx(1, true, latched) && !latched, "DHCP fallback: first DISCOVER stays unicast");
+    CHECK(fb.on_tx(1, true, latched) && latched, "DHCP fallback: second DISCOVER without reply latches broadcast");
+    CHECK(sta_mac_nat::set_dhcp_broadcast(disc.data(), disc.size()) && (bp2[10] & 0x80) != 0,
+          "DHCP fallback: sets BOOTP BROADCAST flag (0x8000)");
+    uint32_t sum_b = sta_mac_nat::csum_add(0, disc.data() + 12, 8);
+    sum_b += 17u + ulen2;
+    sum_b = sta_mac_nat::csum_add(sum_b, disc.data() + 20, ulen2);
+    CHECK(sta_mac_nat::csum_fold(sum_b) == 0, "DHCP fallback: UDP checksum valid after BROADCAST flag");
+    fb.on_rx(2); /* broadcast DHCPOFFER arrives */
+    CHECK(fb.on_tx(3, true, latched) && !latched,
+          "DHCP fallback: follow-up REQUEST keeps BROADCAST flag so DHCPACK is broadcast too");
+    fb.on_rx(5); /* DHCPACK */
+    CHECK(!fb.on_tx(3, false, latched), "DHCP fallback: bound RENEW (ciaddr != 0) stays unicast");
 
     /* IPv6 NDP Neighbor Solicitation (40 IPv6 + 32 ICMPv6). */
     std::vector<uint8_t> ndp(40 + 32, 0);

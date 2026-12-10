@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **Предупреждение об официальной загрузке**: **ЕДИНСТВЕННЫМ** официальным источником загрузки NekoDrop является [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). У NekoDrop **НЕТ отдельного официального сайта**. Сторонние сайты вроде `neko-drop.com` являются неавторизованными подделками и не связаны с проектом — **НЕ скачивайте и НЕ запускайте файлы с них**.
+> **Предупреждение о вирусах / вредоносном ПО**: **ЕДИНСТВЕННЫМ** официальным источником загрузки NekoDrop является [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases), отдельного официального сайта у проекта **НЕТ**. **`neko-drop.com` — поддельный вредоносный сайт, распространяющий вирусы/трояны** (его 67 МБ архив `NekoDrop.v0.1.1.zip` подменяет установщик и подталкивает отключить SmartScreen и выдать права администратора) — **НИ В КОЕМ СЛУЧАЕ ничего оттуда не скачивайте и не запускайте!**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Демонстрация на реальном железе: iPhone и Windows 11 обмениваются файлами через нативный AirDrop на встроенной Intel AX201 с активным Wi-Fi">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (нативный AWDL) | iPhone · iPad · Mac | ✅ Нативно | Появляется прямо в системном меню AirDrop; **53 МБ/с** в обе стороны; поддерживает **Только контакты** (вход по Apple ID или импорт сертификата Mac) и iOS / iPadOS 26.x |
 | **Android Mutual Transmission Alliance** (MTA v2, эксперим.) | Проверено: OPPO · OnePlus · realme; vivo · Honor не тестировались | ✅ Нативно | Обнаружение по BLE-радару и быстрая двусторонняя передача в одной Wi-Fi сети, плюс обезличенный BLE-сканер диагностики (выкл. по умолчанию) |
-| **Xiaomi Share** (HyperOS / MIUI, эксперим.) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Встроено | Один раз войдите в аккаунт Xiaomi по QR в NekoDrop; далее передача ПК → телефон работает через нативный Lyra / mDNS в той же LAN без повторных QR, ADB и Xiaomi PC Manager. Проверено на Xiaomi 12S Ultra и 17 Pro Max с остановленным `MiPcContinuity` (SHA-256 совпал). Приём по QR сохранён; приём телефон → ПК без зависимостей всё ещё ограничен требованием Wi-Fi Direct в HyperOS |
+| **Xiaomi Share** (HyperOS / MIUI, эксперим.) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Встроено | Один раз войдите в аккаунт Xiaomi по QR в NekoDrop. Затем нативный Lyra / mDNS обеспечивает передачу ПК ↔ телефон в той же LAN без QR для каждой передачи, ADB и Xiaomi PC Manager. Проверено на реальном оборудовании: ПК → телефон с Xiaomi 12S Ultra и 17 Pro Max; телефон → ПК с Xiaomi 12S Ultra и 17 Pro Max. Приём по QR сохранён как запасной вариант для старых устройств |
 | **Google Quick Share** (эксперим.) | Pixel · Samsung · другие Android со встроенным Quick Share | ✅ Нативно | Двусторонняя передача в одной LAN; сверьте код на обоих устройствах перед приёмом. Установите видимость «Все»; Wi-Fi Direct и режим контактов пока не поддерживаются (выкл. по умолчанию; сообщайте о моделях в [#128](../../../../issues/128)) |
 | **Huawei Share** (эксперим.) | Смартфоны и планшеты Huawei · HarmonyOS | ✅ Нативно | Двусторонняя передача в одной LAN; выберите «Все» для первой передачи. Основано на реализации Huawei Share из [anDrop](https://github.com/TakeruF/androp) (GPL-3.0); на Windows с устройством Huawei пока не проверено (выкл. по умолчанию) |
 | **LocalSend** (v2, эксперим.) | Android · iOS · macOS · Windows · Linux | Нужен LocalSend | Универсальный LAN-вариант с взаимными TLS-сертификатами, использующий тот же радар и интерфейс отправки, что и AirDrop (выкл. по умолчанию) |
@@ -93,17 +93,18 @@ Intel AX211 (`v2.4.1+`, после исправления A-MPDU семейст�
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201 (обычные Qu/QuZ CNVi, напр. `43F0`) · AX211 (обычные) | Одновременный Wi-Fi / По запросу | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203 (Arrow Lake) · AX411 / Killer AX1690 · 9560 · 9462 | Одновременный Wi-Fi / По запросу | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | Редкий вариант AX201 SoF/HR2 ([заметки](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Одновременный Wi-Fi / По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Нужен канал 149 / 20 МГц вручную</sub> |
+| **Intel** | `iwxradio` | Редкий вариант AX201 SoF/HR2 ([заметки](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Одновременный Wi-Fi / По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>На канале 149 автоматически 20 МГц</sub> |
 | **Intel** | `iwxradio` | AX211 (Meteor Lake CNVi, `8086:7E40`, Ma) | Одновременный Wi-Fi / По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Тест 1 карты, медленно вне ch 149</sub> |
 | **Intel** | `iwxradio` | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Одновременный (эксп.) / По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Зависания RX в concurrent, перезапуск FW</sub> |
-| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | По запросу (одновременный отключён) | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Не проверено на реальном железе</sub> |
+| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | По запросу (одновременный отключён) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Работает в обе стороны; приём больших файлов обрывается</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | 5 ГГц одновременный Wi-Fi / По запросу | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | 5 ГГц одновременный Wi-Fi / По запросу | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Экспериментально, проверено на одной карте</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | 5 ГГц одновременный Wi-Fi (эксп.) / По запросу | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | По запросу | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Не проверено на реальном железе</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Работает в обе стороны; отправка ~0,5 МБ/с</sub> |
 | **Realtek** | `devourer` | RTL8852CE | По запросу | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE (`10EC:8922`, Wi-Fi 7)](../RTL8922AE.md) | Только по запросу | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>Замерено 22–33 МБ/с</sub> |
-| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | По запросу | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA проверены, Apple не тестировался</sub> |
+| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | По запросу | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Проверено на одном ПК, 32–40 МБ/с в обе стороны</sub> |
 | Другие | — | Qualcomm, Broadcom, Intel BE211, старые Intel 9260 / 9560 (8–9 пок.), USB-адаптеры | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **Повышение и понижение:** Карта повышается в уровне (Bronze → Silver → Gold → Platinum → Diamond) после подтверждения диагностическим отчётом и замерами скорости; при серьёзных неисправленных регрессиях уровень может быть снижен.
@@ -201,7 +202,12 @@ Intel AX211 (`v2.4.1+`, после исправления A-MPDU семейст�
 
 **GPL-2.0** ([LICENSE](../../LICENSE)); встроенные сторонние компоненты сохраняют собственные лицензии ([подробнее](../CREDITS.md#license)).
 
-nekodrop — независимый проект с открытым исходным кодом, не связанный и не одобренный Apple, Google, Huawei, Intel, MediaTek, Realtek или другими производителями смартфонов. AirDrop, iPhone, iPad и Mac — товарные знаки Apple Inc.; Intel — товарный знак Intel Corporation; Quick Share, Huawei Share и прочие названия принадлежат их правообладателям. Во время работы nekodrop временно берёт управление Wi-Fi адаптером через user-mode прокси; это экспериментальное ПО, предоставляемое «как есть», без каких-либо гарантий.
+### Отказ от ответственности и товарные знаки
+
+- **Независимый проект и товарные знаки**: nekodrop — независимый проект с открытым исходным кодом, не связанный и не одобренный Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek или другими производителями. AirDrop, iPhone, iPad и Mac — товарные знаки Apple Inc.; Windows — товарный знак Microsoft Corporation; Intel — товарный знак Intel Corporation; Quick Share, Huawei Share, Xiaomi Share, LocalSend и прочие названия принадлежат их правообладателям и упоминаются исключительно для описания совместимости.
+- **Совместимость и соблюдение законов**: Проект основан исключительно на публичных open-source драйверах, открытых материалах и исследованиях совместимости и не содержит закрытого кода или документации под NDA. Пользователь самостоятельно отвечает за соблюдение местных норм использования радиочастот и законодательства.
+- **Опциональные аккаунты, плагины и источники загрузки**: Опциональный вход в аккаунт (например, режим «Только для контактов») включается пользователем добровольно и работает локально напрямую с официальными сервисами; проект не собирает, не хранит и не передаёт учётные данные или файлы. Сторонние плагины, темы и любые сборки вне официальных [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) находятся исключительно под ответственностью их авторов и не связаны с проектом.
+- **Отсутствие гарантий**: Во время работы nekodrop временно берёт управление Wi-Fi адаптером через user-mode прокси. Это экспериментальное ПО, предоставляемое «как есть» (AS IS) по лицензии GPL-2.0 без каких-либо гарантий; все риски обрыва сети, сбоев системы или потери данных пользователь несёт самостоятельно.
 
 ## История звёзд
 

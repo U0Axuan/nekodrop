@@ -41,7 +41,7 @@ public sealed partial class Supervisor : IDisposable
     string _staSsid = "", _wifiError = "";
     enum JoinOrigin { Inherited, Manual, Automatic }
     (string Ssid, string? Password, bool? Auto, JoinOrigin Origin, bool Retry)? _pendingConnect;
-    readonly Dictionary<(string Ssid, string Bssid), DateTime> _failedAccessPoints = [];
+    readonly Dictionary<(string Ssid, string Bssid, int Channel), DateTime> _failedAccessPoints = [];
     Wlan.Network? _runningStation;
     Wlan.Network? _pendingManualSuccess;
     JoinOrigin _joinOrigin, _runningJoinOrigin;
@@ -162,6 +162,7 @@ public sealed partial class Supervisor : IDisposable
                 ["wifi"] = _wifi,
                 ["stationTapId"] = _runningStation is null ? null : _cfg.StationTapId?.ToString(),
                 ["detail"] = _detail,
+                ["deaf"] = State == RadioState.On && _rxDeaf.Deaf,
                 ["ssid"] = _staSsid,
                 ["scanning"] = _scanBusy,
                 ["wifiError"] = _wifiError,
@@ -205,7 +206,11 @@ public sealed partial class Supervisor : IDisposable
             EnsureVendorDriver();
             // Networks lost by an earlier version or a card re-detected outside nekodrop.
             if (Card.Find() is { } target)
+            {
                 _ = Task.Run(() => WlanBackup.Restore(Say, TimeSpan.FromSeconds(30), target.InstanceId, _cts.Token));
+                if (!Card.BoundToProxy(target))
+                    _ = Task.Run(() => WlanWake.Sync(Say, target.InstanceId, TimeSpan.FromSeconds(30), _cts.Token));
+            }
         }
         _ = Task.Run(() => Watchdog(_cts.Token));
     }
@@ -308,7 +313,7 @@ public sealed partial class Supervisor : IDisposable
     internal static bool CanSkipModeStop(bool wanted, bool stopPending, bool vendorReturned, RadioState state, bool daemonsStopped) =>
         !wanted && (stopPending || (vendorReturned && state == RadioState.Off && daemonsStopped));
 
-    void Stop(string why, bool giveBack, bool background)
+    void Stop(string why, bool giveBack, bool background, bool resetCard = false)
     {
         int epoch;
         lock (_lock)
@@ -337,7 +342,7 @@ public sealed partial class Supervisor : IDisposable
         if (background)
             _ = Task.Run(() =>
             {
-                try { StopDevices(why, giveBack, epoch); }
+                try { StopDevices(why, giveBack, epoch, resetCard); }
                 catch (Exception e)
                 {
                     lock (_lock)
@@ -351,10 +356,10 @@ public sealed partial class Supervisor : IDisposable
                     Publish();
                 }
             });
-        else StopDevices(why, giveBack, epoch);
+        else StopDevices(why, giveBack, epoch, resetCard);
     }
 
-    void StopDevices(string why, bool giveBack, int epoch)
+    void StopDevices(string why, bool giveBack, int epoch, bool resetCard)
     {
         // Serialized with launches (round 2 #7): a launch in progress sees
         // _wanted false at its next check and returns; then the card goes back.
@@ -387,7 +392,7 @@ public sealed partial class Supervisor : IDisposable
                     var result = ReleaseStationTap();
                     return (Result: result, ElapsedMs: releaseWatch.ElapsedMilliseconds);
                 });
-                restored = EnsureVendorDriver(reconnect: true, resetCard: !cleanRadio, epoch: epoch, tapRelease: releaseTask);
+                restored = EnsureVendorDriver(reconnect: true, resetCard: resetCard || !cleanRadio, epoch: epoch, tapRelease: releaseTask);
                 var release = releaseTask.GetAwaiter().GetResult();
                 if (release.Result is not null)
                     Say(release.Result == ""
@@ -468,5 +473,6 @@ public sealed partial class Supervisor : IDisposable
             _cts.Cancel();
         }
         Stop(why, giveBack);
+        FlushLogs();
     }
 }

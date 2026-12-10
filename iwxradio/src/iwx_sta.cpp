@@ -333,15 +333,15 @@ bool IwxDevice::sta_join(const StaParams &p) {
   if (!_queue_enabled) return false; /* the listener comes first */
   sta_leave();
   _sta = p;
-  /* Always its own PHY and binding: sharing the listener's binding left
-   * authentication unanswered on a passive channel (hardware, 2026-11-17) and
-   * starved station TX on passive-flagged 5 GHz channels (flags=0xf61). A
-   * 2026-11-29 retry on an AX201 (channel 44, passive) associated, then
-   * uploads timed out or crawled at ~1 Mbit/s and downloads at ~5 against
-   * 19 and 39 with its own binding. The cost of not sharing: on one channel the
-   * firmware time-shares the two bindings, about 2100 frames/s and a quarter
-   * of the air time for the station. */
-  _sta_shared_binding = false;
+  /* Share PHY 0 and binding 0 when the station joins on the listener's own
+   * active channel so DYNAMIC_QUOTA never time-slices one channel across two
+   * bindings (eliminating the ~76.8 ms off-binding latency sawtooth). Passive
+   * channels still take their own PHY (#c62dac30, #b722ba68), and same-channel
+   * joins turn off listener IN_PROMISC in mac_ctxt_cmd() so MAC 0 never steals
+   * MAC 1's encrypted unicast frames (0x071b; ForbiddenItlwm iface108). */
+  _sta_shared_binding = radio::can_share_station_binding(
+      _opt.mac_type == MacType::Listener, _binding_added, _channel, p.channel, channel_flags(p.channel));
+  if (_sta_shared_binding && _sta.width > _width) _sta.width = _width;
   if (!nic_lock()) return false;
   int err = 0;
   if (!_sta_shared_binding) {
@@ -353,6 +353,12 @@ bool IwxDevice::sta_join(const StaParams &p) {
     err = sta_mac_cmd(IWX_FW_CTXT_ACTION_ADD, false);
     if (err) _log("station: MAC context refused (" + std::to_string(err) + ")");
     else _sta_mac_added = true;
+  }
+  if (!err && p.channel == _channel && _mac_added) {
+    _promisc = false;
+    _same_chan_probe = false;
+    err = mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
+    if (err) _log("station: listener filter update refused (" + std::to_string(err) + ")");
   }
   if (!err) {
     if (_sta_shared_binding) {
@@ -491,6 +497,7 @@ bool IwxDevice::sta_associated(uint16_t aid, uint8_t dtim_period) {
   }
   if (!nic_lock()) return false;
   int err = 0;
+  if (_sta_shared_binding && _sta.width > _width) _sta.width = _width;
   if (!_sta_shared_binding && _sta.width > 20) {
     err = phy_cmd(kStaPhy, _sta.channel, _sta.width, IWX_FW_CTXT_ACTION_MODIFY);
     if (err) {
@@ -794,8 +801,13 @@ bool IwxDevice::sta_remove_rx_ba(unsigned tid) {
   const bool ok = !err && (status & IWX_ADD_STA_STATUS_MASK) == IWX_ADD_STA_SUCCESS;
   /* Only forgotten once the firmware confirms (Codex review #23); a failed
    * removal is logged, and a following add still replaces the session. */
-  if (ok) _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
-  else _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  if (ok) {
+    _reorder.close(_sta_baid[tid]);
+    _sta_ba_tids &= static_cast<uint8_t>(~(1u << tid));
+    _sta_baid[tid] = 0xff;
+  } else {
+    _log("station: removing Block Ack on TID " + std::to_string(tid) + " failed");
+  }
   return ok;
 }
 
@@ -848,8 +860,27 @@ bool IwxDevice::sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) {
   if (!nic_lock()) return false;
   const int err = send_cmd_status(IWX_ADD_STA, &cmd, sizeof(cmd), &status);
   nic_unlock();
-  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS) return false;
+  if (err || (status & IWX_ADD_STA_STATUS_MASK) != IWX_ADD_STA_SUCCESS ||
+      !(status & IWX_ADD_STA_BAID_VALID_MASK))
+    return false;
+  const unsigned baid = (status & IWX_ADD_STA_BAID_MASK) >> IWX_ADD_STA_BAID_SHIFT;
+  if (baid >= 0x7fu || baid >= RxReorder::kMaxBaid) {
+    iwx_add_sta_cmd rm{};
+    rm.sta_id = IWX_STATION_ID;
+    rm.mac_id_n_color = htole32(IWX_FW_CMD_ID_AND_COLOR(kStaMac, 0));
+    rm.add_modify = IWX_STA_MODE_MODIFY;
+    rm.remove_immediate_ba_tid = static_cast<uint8_t>(tid);
+    rm.modify_mask = IWX_STA_MODIFY_REMOVE_BA_TID;
+    uint32_t rm_status = IWX_ADD_STA_SUCCESS;
+    if (nic_lock()) {
+      send_cmd_status(IWX_ADD_STA, &rm, sizeof(rm), &rm_status);
+      nic_unlock();
+    }
+    return false;
+  }
   _sta_ba_tids |= static_cast<uint8_t>(1u << tid);
+  _sta_baid[tid] = static_cast<uint8_t>(baid);
+  _reorder.open(baid, ssn, window);
   return true;
 }
 
@@ -1158,6 +1189,9 @@ void IwxDevice::sta_leave() {
       }
       if (e) _log("station: could not flush before removing it (" + std::to_string(e) + ")");
     }
+    for (unsigned tid = 0; tid < 8; tid++) {
+      if ((_sta_ba_tids >> tid) & 1) _reorder.close(_sta_baid[tid]);
+    }
     if (_sta_sta_added && !_fw_error) {
       iwx_rm_sta_cmd rm{};
       rm.sta_id = IWX_STATION_ID;
@@ -1180,13 +1214,22 @@ void IwxDevice::sta_leave() {
         binding_for(kStaBinding, kStaPhy, &mac, 1, _sta.channel, IWX_FW_CTXT_ACTION_REMOVE);
       }
     }
-    if (_sta_mac_added) sta_mac_cmd(IWX_FW_CTXT_ACTION_REMOVE, false);
+    if (_sta_mac_added) {
+      sta_mac_cmd(IWX_FW_CTXT_ACTION_REMOVE, false);
+      _sta_mac_added = false;
+    }
     if (_sta_phy_added) phy_cmd(kStaPhy, _sta.channel, 20, IWX_FW_CTXT_ACTION_REMOVE);
+    _sta_shared_binding = false;
+    _same_chan_probe = false;
+    if (_mac_added && !_fw_error && _sta.channel == _channel)
+      mac_ctxt_cmd(IWX_FW_CTXT_ACTION_MODIFY);
     nic_unlock();
   }
-  _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = false;
+  _sta_phy_added = _sta_mac_added = _sta_binding_added = _sta_sta_added = _sta_shared_binding = false;
+  _same_chan_probe = false;
   _sta_queue_enabled = _sta_agg_queue_enabled = _sta_agg_active = _sta_assoc = _sta_tlc = _sta_session_prot = _sta_mfp = false;
   _sta_ba_tids = 0;
+  std::memset(_sta_baid, 0xff, sizeof(_sta_baid));
   _staq.queued = 0;
   _sta_aggq.queued = 0;
 }

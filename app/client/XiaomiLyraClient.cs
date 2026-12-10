@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading.Channels;
 using Google.Protobuf;
 using Hyperclix.Proto.Auth;
 using Hyperclix.Proto.Features;
@@ -35,6 +36,14 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
     readonly CancellationTokenSource _lifecycle = new();
     readonly SemaphoreSlim _sendLock = new(1, 1);
     readonly ConcurrentDictionary<uint, XiaomiLogical> _logicals = new();
+    readonly Channel<byte[]> _controlIncoming =
+        Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            AllowSynchronousContinuations = false,
+        });
+    Task? _receiveLoop;
     NetworkDevice _ownDevice = new();
     XiaomiLogical? _networking;
     string _peerShort = "";
@@ -96,6 +105,7 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
         _peerType = checked((int)peer.DeviceType);
         progress?.Invoke($"physical session established with {peer.Name}");
 
+        StartReceiveLoop();
         _ownDevice = XiaomiLyraProtocol.BuildNetworkDevice(
             _account, _deviceName, _localIp.ToString(), _primary.LocalPort,
             _publishReceive);
@@ -403,7 +413,7 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
         if (handshake.Value is <= 0 or > ushort.MaxValue ||
             handshake.Length is < 1 or > 32 || handshake.Data.Length != 16)
             throw new InvalidDataException("Xiaomi phone returned invalid MiExpress TCP settings");
-        var lanes = await XiaomiExpressLanes.ConnectAsync(
+        await using var lanes = await XiaomiExpressLanes.ConnectAsync(
             _localIp, IPAddress.Parse(_endpoint.Ip), (ushort)handshake.Value,
             (int)handshake.Length, handshake.Data, cancellationToken);
 
@@ -452,6 +462,7 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
             {
                 var buffer = new byte[64 * 1024];
                 long offset = 0;
+                long lastProgressTick = 0;
                 int count;
                 while ((count = await source.ReadAsync(buffer, cancellationToken)) != 0)
                 {
@@ -462,9 +473,14 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
                         IdleTransferTimeoutSeconds));
                     offset += count;
                     transferred += count;
-                    progress?.Invoke(new XiaomiLyraSendProgress(
-                        XiaomiLyraSendState.Transferring, transferred, total,
-                        file.Name));
+                    var nowTick = Environment.TickCount64;
+                    if (offset == file.Size || nowTick - lastProgressTick >= 120)
+                    {
+                        lastProgressTick = nowTick;
+                        progress?.Invoke(new XiaomiLyraSendProgress(
+                            XiaomiLyraSendState.Transferring, transferred, total,
+                            file.Name));
+                    }
                 }
                 await lanes.SendAsync(
                     begin.Value == 2, streamId, offset, ReadOnlyMemory<byte>.Empty,
@@ -480,8 +496,9 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
                     $"Xiaomi phone reported file stream {streamId} failed ({end.Value})");
         }
         await control.SendBytesAsync(
-            CompleteRequest(requestId), cancellationToken);
-        await WaitEnvelopeAsync(control, 8, cancellationToken);
+            XiaomiLyraProtocol.EncodeCompleteRequest(), cancellationToken);
+        await WaitEnvelopeAsync(
+            control, XiaomiLyraProtocol.CompleteResponseTag, cancellationToken);
         progress?.Invoke(new XiaomiLyraSendProgress(
             XiaomiLyraSendState.Complete, transferred, total, saveLabel));
     }
@@ -596,9 +613,6 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
         }
     }
 
-    static byte[] CompleteRequest(int requestId) =>
-        new FileSendEnvelope { Tag = 7 }.ToByteArray();
-
     byte AllocateLocal()
     {
         for (var attempts = 0; attempts < 127; attempts++)
@@ -619,17 +633,105 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
 
     async Task<byte[]> ReceiveControlPacketAsync(CancellationToken cancellationToken)
     {
-        while (true)
+        return await _controlIncoming.Reader.ReadAsync(cancellationToken);
+    }
+
+    void StartReceiveLoop()
+    {
+        _receiveLoop ??= Task.Run(() => ReceiveLoopAsync(_lifecycle.Token));
+    }
+
+    async Task ReceiveLoopAsync(CancellationToken cancellationToken)
+    {
+        Exception? error = null;
+        try
         {
-            var packet = await _primary.ReceiveAsync(cancellationToken);
-            if ((packet[0] >> 3) == 1)
+            while (!cancellationToken.IsCancellationRequested)
             {
-                await HandlePhysicalAsync(
-                    XiaomiLyraProtocol.DecodePhysical(packet), cancellationToken);
-                continue;
+                var packet = await _primary.ReceiveAsync(cancellationToken);
+                if ((packet[0] >> 3) == 1)
+                {
+                    await HandlePhysicalAsync(
+                        XiaomiLyraProtocol.DecodePhysical(packet), cancellationToken);
+                    continue;
+                }
+                if (await TryHandleNetworkingSyncAsync(
+                        packet, cancellationToken))
+                    continue;
+                await _controlIncoming.Writer.WriteAsync(
+                    packet, cancellationToken);
             }
-            return packet;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception) { error = exception; }
+        finally { _controlIncoming.Writer.TryComplete(error); }
+    }
+
+    async Task<bool> TryHandleNetworkingSyncAsync(
+        byte[] packet, CancellationToken cancellationToken)
+    {
+        var logical = _networking;
+        var meshKind = packet[0] >> 3;
+        if (logical?.Auth?.Complete != true || meshKind is not (4 or 5))
+            return false;
+        var body = XiaomiLyraProtocol.Unmesh(packet).Payload;
+        var encryptedOffset = meshKind == 5 ? 2 : 1;
+        if (body.Length <= encryptedOffset) return false;
+
+        byte[] clear;
+        try { clear = logical.Auth.Decrypt(body.AsSpan(encryptedOffset)); }
+        catch (CryptographicException)
+        {
+            XiaomiLyraLog.Write(
+                $"networking kind={meshKind} slot={body[0]} uses another logical key");
+            return false;
+        }
+        if (clear.Length < 2)
+        {
+            XiaomiLyraLog.Write(
+                $"networking kind={meshKind} slot={body[0]} is too short");
+            return false;
+        }
+        if (clear[0] is not (0 or 1))
+        {
+            XiaomiLyraLog.Write(
+                $"networking kind={meshKind} slot={body[0]} has status {clear[0]}");
+            return false;
+        }
+
+        NetworkingEnvelope request;
+        try
+        {
+            request = NetworkingEnvelope.Parser.ParseFrom(clear.AsSpan(1));
+        }
+        catch (InvalidProtocolBufferException)
+        {
+            XiaomiLyraLog.Write(
+                $"networking kind={meshKind} slot={body[0]} is not a valid envelope");
+            return false;
+        }
+        if (request.Kind != 1 || request.Sync is not { } sync)
+        {
+            XiaomiLyraLog.Write(
+                $"networking kind={meshKind} slot={body[0]} envelope={request.Kind}");
+            return false;
+        }
+
+        var reply = XiaomiLyraProtocol.EncodeNetworkingReply(
+            0, checked((uint)sync.Version), _ownDevice);
+        var payload = new byte[reply.Length + 1];
+        reply.CopyTo(payload, 1);
+        var encrypted = logical.Auth.Encrypt(payload);
+        await _primary.SendAsync(
+            meshKind == 5
+                ? XiaomiLyraProtocol.EncodeSdkData(
+                    body[0], true, encrypted)
+                : XiaomiLyraProtocol.EncodeNetworkingData(
+                    body[0], true, encrypted), cancellationToken);
+        XiaomiLyraLog.Write(
+            $"networking sync reply sent kind={meshKind} slot={body[0]} " +
+            $"version={sync.Version} bytes={encrypted.Length}");
+        return true;
     }
 
     async Task TryCloseLogicalAsync(XiaomiLogical logical)
@@ -693,6 +795,14 @@ internal sealed partial class XiaomiLyraClient : IAsyncDisposable
     {
         try { _lifecycle.Cancel(); }
         catch (ObjectDisposedException) { }
+        if (_receiveLoop is not null)
+        {
+            try { await _receiveLoop; }
+            catch (Exception e) when (e is OperationCanceledException or IOException or
+                                      ObjectDisposedException or SocketException)
+            {
+            }
+        }
         await _primary.DisposeAsync();
         _sendLock.Dispose();
         _lifecycle.Dispose();

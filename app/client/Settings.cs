@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace NekoDrop;
 
@@ -8,8 +9,29 @@ namespace NekoDrop;
 public sealed class Settings
 {
     public string DeviceName { get; set; } = Environment.MachineName;
-    public string SaveFolder { get; set; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "nekodrop");
+    [JsonIgnore]
+    public string SaveFolder
+    {
+        get => CustomSaveFolder ?? ReceiveFolders.Default;
+        set => CustomSaveFolder = value;
+    }
+
+    // An absent override follows the Windows Downloads folder on each launch.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CustomSaveFolder { get; set; }
+
+    // Older versions persisted SaveFolder even when the user kept the default.
+    [JsonInclude, JsonPropertyName(nameof(SaveFolder))]
+    internal string? LegacySaveFolder
+    {
+        set
+        {
+            if (!string.IsNullOrWhiteSpace(value) &&
+                !string.Equals(value, ReceiveFolders.LegacyDefault, StringComparison.OrdinalIgnoreCase))
+                CustomSaveFolder ??= value;
+        }
+    }
+
     /// <summary>Ask before storing what someone sends (false when AutoAcceptMode == "everyone").</summary>
     public bool Ask { get; set; } = true;
     /// <summary>Auto-accept incoming transfers: "off" (ask), "contacts" (Apple ID contacts / own devices), or "everyone".</summary>
@@ -20,6 +42,8 @@ public sealed class Settings
     public bool AutoConvertHeic { get; set; } = true;
     /// <summary>Automatically copy received plain-text AirDrop batches to the clipboard. Off by default.</summary>
     public bool AutoCopyReceivedText { get; set; } = false;
+    /// <summary>Preserve original creation, modification, and access timestamps when receiving and sending files. Off by default: received files then sort by arrival.</summary>
+    public bool PreserveTimestamps { get; set; } = false;
     /// <summary>Senders accepted without asking, by the name and model they give.</summary>
     public List<string> AlwaysAccept { get; set; } = [];
     /// <summary>The last senders that asked ("name|model", newest first), offered by Settings' Add (#45).</summary>
@@ -74,7 +98,7 @@ public sealed class Settings
     public bool DragFloatPinned { get; set; }
     /// <summary>Show the Finder-style AirDrop window instead of the panel (Settings → General).</summary>
     public bool FinderLook { get; set; }
-    /// <summary>Where the Finder window was last left; negative means the default centred place.</summary>
+    /// <summary>The last Finder placement. A zero size means no placement has been saved.</summary>
     public double FinderLeft { get; set; } = -1;
     public double FinderTop { get; set; } = -1;
     public double FinderWidth { get; set; }
@@ -121,6 +145,11 @@ public sealed class Settings
     /// <summary>Installed third-party plugins the user turned off in the plugin store.</summary>
     public List<string> PluginsOff { get; set; } = [];
     /// <summary>
+    /// Clash TUN switching beyond modules.json: "auto" (nekodrop turned it on when it saw
+    /// a Clash TUN adapter), "off" (the user removed it; never turn it on again) or "".
+    /// </summary>
+    public string ClashLink { get; set; } = "";
+    /// <summary>
     /// Only read once: 2.7.4 kept the modules' own settings here. They now live in
     /// one file per module (ModuleSettings.cs) and this is emptied on first load.
     /// </summary>
@@ -161,10 +190,18 @@ public sealed class Settings
     /// <summary>Set by --snapshot and other offline renders: they change settings to draw a window and must not keep them.</summary>
     internal static bool ReadOnly { get; set; }
 
+    static readonly object SaveLock = new();
+
     public void Save()
     {
         if (ReadOnly) return;
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+        var json = JsonSerializer.Serialize(this, Options);
+        lock (SaveLock)
+        {
+            Directory.CreateDirectory(Folder);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, FilePath, true);
+        }
     }
 }

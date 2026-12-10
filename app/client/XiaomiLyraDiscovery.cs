@@ -66,8 +66,7 @@ internal static class XiaomiLyraDiscovery
                 });
                 mdns.SendQuery(unicast);
                 var remaining = deadline - DateTimeOffset.UtcNow;
-                await Task.Delay(remaining < TimeSpan.FromMilliseconds(750)
-                    ? remaining : TimeSpan.FromMilliseconds(750), cancellationToken);
+                await Task.Delay(QueryDelay(remaining), cancellationToken);
             }
         }
         catch (OperationCanceledException) { }
@@ -82,6 +81,11 @@ internal static class XiaomiLyraDiscovery
                 .ToArray();
         }
     }
+
+    internal static TimeSpan QueryDelay(TimeSpan remaining) =>
+        remaining <= TimeSpan.Zero ? TimeSpan.Zero
+        : remaining < TimeSpan.FromMilliseconds(750) ? remaining
+        : TimeSpan.FromMilliseconds(750);
 
     internal static XiaomiLyraAppData? ParseAppData(ReadOnlySpan<byte> encoded)
     {
@@ -233,9 +237,13 @@ internal static class XiaomiLyraDiscovery
         return rows;
     }
 
-    static bool IsVirtual(NetworkInterface nic)
+    static bool IsVirtual(NetworkInterface nic) => IsVirtual(nic.Name, nic.Description);
+
+    internal static bool IsVirtual(string name, string description)
     {
-        var text = nic.Name + " " + nic.Description;
+        // nekodrop's own TAP adapter is the PC's Wi-Fi in Concurrent mode (#357).
+        if (string.Equals(name, "nekodrop", StringComparison.OrdinalIgnoreCase)) return false;
+        var text = name + " " + description;
         return new[]
         {
             "vEthernet", "Hyper-V", "WSL", "VirtualBox", "VMware", "ZeroTier",

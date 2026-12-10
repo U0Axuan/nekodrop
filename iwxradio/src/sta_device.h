@@ -11,6 +11,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 
 #include "radio_backend.h"
 
@@ -37,6 +39,16 @@ public:
   /* `encrypt`: the keys are installed and the frame carries the protected
    * bit; the backend adds the CCMP header and MIC. */
   virtual int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) = 0;
+  virtual int sta_transmit_batched(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) {
+    (void)kick;
+    return sta_transmit(frame, len, rate, encrypt);
+  }
+  virtual void sta_kick_tx() {}
+  virtual bool sta_tx_has_room() const { return true; }
+  /* Whether sta_tx_has_room() follows the real ring. Only then may unicast
+   * frames wait in the host queue without TX Block Ack: a backend that cannot
+   * tell numbers a frame again on every refused retry. */
+  virtual bool sta_tx_reports_room() const { return false; }
   virtual bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) = 0;
   virtual bool sta_remove_rx_ba(unsigned tid) = 0;
   /* Optional Station TX A-MPDU / Block Ack on TID 0 (gated by StaConfig::block_ack). */
@@ -85,6 +97,12 @@ public:
   int sta_transmit(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt) override {
     return _dev.sta_transmit(frame, len, rate, encrypt);
   }
+  int sta_transmit_batched(const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick) override {
+    return tx_batched_impl(_dev, frame, len, rate, encrypt, kick, 0);
+  }
+  void sta_kick_tx() override { kick_tx_impl(_dev, 0); }
+  bool sta_tx_has_room() const override { return has_room_impl(_dev, 0); }
+  bool sta_tx_reports_room() const override { return reports_room_impl<Dev>(0); }
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window) override {
     return _dev.sta_add_rx_ba(tid, ssn, window);
   }
@@ -107,5 +125,36 @@ public:
   bool sta_pause(bool pause) override { return _dev.sta_pause(pause); }
 
 private:
+  template <class D>
+  static auto tx_batched_impl(D &d, const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool kick, int)
+      -> decltype(d.sta_transmit(frame, len, rate, encrypt, kick)) {
+    return d.sta_transmit(frame, len, rate, encrypt, kick);
+  }
+  template <class D>
+  static int tx_batched_impl(D &d, const uint8_t *frame, size_t len, const TxRate &rate, bool encrypt, bool, long) {
+    return d.sta_transmit(frame, len, rate, encrypt);
+  }
+  template <class D>
+  static auto kick_tx_impl(D &d, int) -> decltype(d.sta_kick_tx()) {
+    d.sta_kick_tx();
+  }
+  template <class D>
+  static void kick_tx_impl(D &, long) {}
+  template <class D>
+  static auto has_room_impl(const D &d, int) -> decltype(d.sta_tx_has_room()) {
+    return d.sta_tx_has_room();
+  }
+  template <class D>
+  static bool has_room_impl(const D &, long) {
+    return true;
+  }
+  template <class D>
+  static auto reports_room_impl(int) -> decltype(std::declval<const D &>().sta_tx_has_room()) {
+    return true;
+  }
+  template <class D>
+  static bool reports_room_impl(long) {
+    return false;
+  }
   Dev &_dev;
 };

@@ -32,7 +32,7 @@
 </p>
 
 > [!CAUTION]
-> **Avertissement de téléchargement officiel** : La **SEULE** source officielle de téléchargement de NekoDrop est [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases). NekoDrop n'a **AUCUN site web officiel indépendant**. Les sites tiers tels que `neko-drop.com` sont des sites usurpateurs non autorisés sans lien avec ce projet — **ne téléchargez ni n'exécutez aucun installateur provenant de ces sites**.
+> **Alerte Virus / Malware** : La **SEULE** source officielle de téléchargement de NekoDrop est [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) ; NekoDrop n'a **AUCUN site officiel indépendant**. **`neko-drop.com` est un faux site malveillant distribuant des virus/chevaux de Troie** (son fichier `NekoDrop.v0.1.1.zip` de 67 Mo incite à contourner SmartScreen et à accorder les droits administrateur) — **NE téléchargez et N'exécutez RIEN depuis ce site !**
 
 <p align="center">
   <img src="../demo.gif" width="760" alt="Démo sur matériel réel : iPhone et Windows 11 échangeant via AirDrop natif avec un Intel AX201 intégré tout en gardant le Wi-Fi actif">
@@ -46,7 +46,7 @@
 |---|---|---|---|
 | **Apple AirDrop** (AWDL natif) | iPhone · iPad · Mac | ✅ Natif | Apparaît directement dans la feuille AirDrop d'Apple ; **53 Mo/s** dans les deux sens ; prend en charge **Contacts uniquement** (connexion Apple ID ou import de certificat Mac) et iOS / iPadOS 26.x |
 | **Android Mutual Transmission Alliance** (MTA v2, expérimental) | Testé : OPPO · OnePlus · realme ; vivo · Honor non testés | ✅ Natif | Découverte radar BLE et transferts LAN rapides bidirectionnels sur le même Wi-Fi, plus scanner BLE de diagnostic anonymisé (opt-in) |
-| **Xiaomi Share** (HyperOS / MIUI, expérimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Intégré | Connectez-vous une seule fois par QR à un compte Xiaomi dans NekoDrop ; ensuite les envois PC → téléphone utilisent la découverte native Lyra / mDNS sur le même LAN sans QR par transfert, ADB ni Xiaomi PC Manager. Vérifié sur Xiaomi 12S Ultra et 17 Pro Max avec `MiPcContinuity` arrêté (SHA-256 identique). Réception QR conservée ; la réception téléphone → PC sans dépendance reste limitée par l'exigence Wi-Fi Direct d'HyperOS |
+| **Xiaomi Share** (HyperOS / MIUI, expérimental) | Xiaomi, Redmi, HyperOS / MIUI | ✅ Intégré | Connectez-vous une seule fois par QR à un compte Xiaomi dans NekoDrop. Lyra / mDNS natif permet ensuite l’envoi et la réception entre PC et téléphone sur le même LAN, sans QR par transfert, ADB ni Xiaomi PC Manager. Testé sur matériel : PC → téléphone avec Xiaomi 12S Ultra et 17 Pro Max ; téléphone → PC avec Xiaomi 12S Ultra et 17 Pro Max. La réception par QR reste disponible pour les appareils anciens |
 | **Google Quick Share** (expérimental) | Pixel · Samsung · autres Android avec Quick Share intégré | ✅ Natif | Bidirectionnel sur le même LAN ; vérifiez le code sur les deux appareils avant d'accepter. Réglez la visibilité sur Tout le monde ; pas de Wi-Fi Direct ni mode contacts pour l'instant (opt-in ; signalez votre modèle dans [#128](../../../../issues/128)) |
 | **Huawei Share** (expérimental) | Téléphones et tablettes Huawei · HarmonyOS | ✅ Natif | Bidirectionnel sur le même LAN ; réglez le téléphone sur Tout le monde pour le premier transfert. Basé sur l'implémentation Huawei Share d'[anDrop](https://github.com/TakeruF/androp) (GPL-3.0) ; non encore testé sur Windows avec un appareil Huawei (opt-in) |
 | **LocalSend** (v2, expérimental) | Android · iOS · macOS · Windows · Linux | App LocalSend requise | Solution de secours LAN universelle avec certificats TLS mutuels, partageant le même radar et la même interface qu'AirDrop (opt-in) |
@@ -93,17 +93,18 @@ Utilise la carte Wi-Fi PCIe / CNVi intégrée de votre PC portable ou fixe — a
 |---|---|---|---|---|
 | **Intel** | `iwxradio` | AX201 (Qu/QuZ CNVi standard, ex. `43F0`) · AX211 (standard) | Wi-Fi simultané / À la demande | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **Intel** | `iwxradio` | AX200 · AX210 · AX203 (Arrow Lake) · AX411 / Killer AX1690 · 9560 · 9462 | Wi-Fi simultané / À la demande | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
-| **Intel** | `iwxradio` | Variante rare AX201 SoF/HR2 ([notes](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Wi-Fi simultané / À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Canal 149 / 20 MHz manuel requis</sub> |
+| **Intel** | `iwxradio` | Variante rare AX201 SoF/HR2 ([notes](../AX201-SOF.md), `7AF0` + `SUBSYS_00748086`) | Wi-Fi simultané / À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>20 MHz automatique sur le canal 149</sub> |
 | **Intel** | `iwxradio` | AX211 (Meteor Lake CNVi, `8086:7E40`, Ma) | Wi-Fi simultané / À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Test mono-carte, lent hors ch 149</sub> |
 | **Intel** | `iwxradio` | BE201 (Wi-Fi 7, CNVi, `8086:A840`) | Simultané (exp.) / À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Blocage RX simultané, redémarrage FW</sub> |
-| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | À la demande (simultané désactivé) | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Non testé sur matériel réel</sub> |
+| **Intel** | `iwxradio` | BE200 (Wi-Fi 7, MLD, `8086:272B`) | À la demande (simultané désactivé) | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Bidirectionnel ; gros fichiers bloqués en réception</sub> |
 | **MediaTek / AMD** | `mtradio` | MT7925 / AMD RZ717 | Wi-Fi simultané 5 GHz / À la demande | <img src="../badges/tier-diamond.png" alt="Diamond" height="24"> |
 | **MediaTek / AMD** | `mtradio` | MT7902 | Wi-Fi simultané 5 GHz / À la demande | <img src="../badges/tier-platinum.png" alt="Platinum" height="24"> |
+| **MediaTek / AMD** | `mtradio` | MT7927 / AMD RZ738 (`14C3:7927` / `6639` / `0738`, Wi-Fi 7) | À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Expérimental, testé sur une carte</sub> |
 | **MediaTek / AMD** | `mtkradio` | MT7922 / AMD RZ616 | Wi-Fi simultané 5 GHz (exp.) / À la demande | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
-| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | À la demande | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>Non testé sur matériel réel</sub> |
+| **MediaTek / AMD** | `mtkradio` | MT7921 / AMD RZ608 | À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Bidirectionnel ; envoi à ~0,5 Mo/s</sub> |
 | **Realtek** | `devourer` | RTL8852CE | À la demande | <img src="../badges/tier-gold.png" alt="Gold" height="24"> |
 | **Realtek** | `rtw89radio` | [RTL8922AE (`10EC:8922`, Wi-Fi 7)](../RTL8922AE.md) | À la demande uniquement | <img src="../badges/tier-gold.png" alt="Gold" height="24"><br><sub>Mesuré 22–33 Mo/s</sub> |
-| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | À la demande | <img src="../badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>FW / DMA vérifié, Apple non testé</sub> |
+| **Realtek** | `devourer` | RTL8852BE (`10EC:B852` / `B85B`) | À la demande | <img src="../badges/tier-silver.png" alt="Silver" height="24"><br><sub>Testé sur un PC, 32–40 Mo/s dans les deux sens</sub> |
 | Autres | — | Qualcomm, Broadcom, Intel BE211, anciens Intel 9260 / 9560 (8e–9e gén.), adaptateurs USB | — | <img src="../badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
 > **Promotion et rétrogradation :** Toute carte progresse (Bronze → Silver → Gold → Platinum → Diamond) dès que des rapports de diagnostic et mesures réelles répondent aux critères ; les cartes présentant des régressions graves non maintenues peuvent être rétrogradées.
@@ -201,7 +202,12 @@ Les dons servent en priorité à subventionner l'achat de cartes Wi-Fi pour les 
 
 **GPL-2.0** ([LICENSE](../../LICENSE)) ; les composants tiers intégrés conservent leurs propres licences ([détails](../CREDITS.md#license)).
 
-nekodrop est un projet open-source indépendant, non affilié ni approuvé par Apple, Google, Huawei, Intel, MediaTek, Realtek ou tout fabricant de smartphones. AirDrop, iPhone, iPad et Mac sont des marques d'Apple Inc. ; Intel est une marque d'Intel Corporation ; Quick Share, Huawei Share et autres noms appartiennent à leurs propriétaires respectifs. nekodrop prend temporairement le contrôle de votre carte Wi-Fi via un proxy en mode utilisateur ; il s'agit d'un logiciel expérimental fourni tel quel, sans garantie.
+### Avertissement et clause de non-responsabilité
+
+- **Projet indépendant et marques déposées** : nekodrop est un projet open-source indépendant, sans affiliation ni approbation d'Apple, Microsoft, Google, Huawei, Xiaomi, OPPO, vivo, Honor, Intel, MediaTek, Realtek ou de tout autre fabricant. AirDrop, iPhone, iPad et Mac sont des marques d'Apple Inc. ; Windows est une marque de Microsoft Corporation ; Intel est une marque d'Intel Corporation ; Quick Share, Huawei Share, Xiaomi Share, LocalSend et autres noms appartiennent à leurs propriétaires respectifs et ne sont mentionnés qu'à titre descriptif de compatibilité.
+- **Interopérabilité et conformité** : Ce projet repose exclusivement sur des pilotes open-source publics, des spécifications publiques et des recherches d'interopérabilité ; il ne contient aucun code ni document interne soumis à un accord de confidentialité (NDA). Les utilisateurs doivent respecter les réglementations locales en matière de radiofréquences et de cybersécurité.
+- **Comptes optionnels, plugins et distribution** : Les fonctionnalités de connexion optionnelles (comme « Contacts uniquement ») sont activées volontairement par l'utilisateur en connexion locale directe ; ce projet ne collecte, ne stocke ni ne relaie aucun identifiant ou fichier. Les plugins tiers, thèmes et tout binaire distribué hors des [GitHub Releases](https://github.com/zheznanohana/nekodrop/releases) officielles relèvent exclusivement de leurs éditeurs respectifs et sont sans lien avec ce projet.
+- **Absence de garantie** : nekodrop prend temporairement le contrôle de votre carte Wi-Fi via un proxy en mode utilisateur. Logiciel expérimental fourni « tel quel » (AS IS) sous GPL-2.0, sans aucune garantie ; tout risque de coupure réseau, d'instabilité système ou de perte de données incombe à l'utilisateur.
 
 ## Historique des étoiles
 

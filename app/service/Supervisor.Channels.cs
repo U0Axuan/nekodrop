@@ -139,7 +139,8 @@ public sealed partial class Supervisor
                     // joined to it is up (a second click, the client asking twice): a restart
                     // only WFSYS-resets the card once more. #239 saw four resets in a minute,
                     // one 44 ms after "ready", before Windows lost its scan results.
-                    if (_runningStation is { } same && same == requested && _wifi != "failed" &&
+                    if (_runningStation is { } same && same == requested &&
+                        _wifi is not ("failed" or "idle") &&
                         State is RadioState.Starting or RadioState.On)
                     {
                         _net = same;
@@ -162,7 +163,9 @@ public sealed partial class Supervisor
                     }
                 }
             }
-            if (prepareChannelMove is null) KillDaemons();
+            // MT792x (#413): LaunchLocked stops the daemons itself and needs to see whether
+            // that shutdown was clean, so only the other chips stop them early here.
+            if (prepareChannelMove is null && !Chip.Traits.FinishScanBeforeStop) KillDaemons();
             return LaunchLocked(channel, epoch, prepareChannelMove: prepareChannelMove);
         }
         finally
