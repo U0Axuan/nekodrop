@@ -718,5 +718,79 @@ class TimestampPreservationTests(unittest.TestCase):
             self.assertEqual(heard[-1]['times'], {'fresh.txt': {'mtime': ts}})
 
 
+class DiscoverSpeedupTests(unittest.TestCase):
+    def test_probe_fast_retries_warmup_remote_disconnect_without_ble_repulse(self):
+        import threading
+        import sender
+
+        events = mock.Mock()
+        looking = engine.Looking(events, mock.Mock(), None)
+        looking.repulse_beacon = mock.Mock(return_value=True)
+        peer = engine.Peer('fe80::1', 8770)
+        looking._peers['p1'] = peer
+        stop = threading.Event()
+        calls = [
+            sender.Unreachable('http:8770 Remote end closed connection without response'),
+            ('My iPhone', 'iPhone'),
+        ]
+
+        def fake_identity(*_args, **_kwargs):
+            nxt = calls.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        with mock.patch.object(sender, 'receiver_identity', side_effect=fake_identity):
+            looking._probe('p1', peer, 5, stop)
+
+        self.assertEqual(peer.name, 'My iPhone')
+        looking.repulse_beacon.assert_not_called()
+        events.say.assert_called_once_with('peer', id='p1', name='My iPhone', model='iPhone', address='fe80::1')
+
+    def test_probe_refused_aligns_next_probe_past_ble_repulse_gap(self):
+        import threading
+        import time
+        import sender
+
+        events = mock.Mock()
+        looking = engine.Looking(events, mock.Mock(), None)
+        looking.repulse_beacon = mock.Mock(return_value=True)
+        peer = engine.Peer('fe80::1', 8770)
+        looking._peers['p1'] = peer
+        stop = threading.Event()
+        before = time.monotonic()
+
+        with mock.patch.object(sender, 'receiver_identity',
+                               side_effect=sender.Unreachable('tcp:8770 [WinError 10061] refused')):
+            looking._probe('p1', peer, 5, stop)
+
+        looking.repulse_beacon.assert_called_once_with('refused')
+        self.assertGreaterEqual(peer.next_probe - before, engine.REPULSE_PROBE_WAIT_S - 0.1)
+
+    def test_beacon_passes_parent_pid_env(self):
+        import sender
+
+        captured = {}
+
+        class FakeProc:
+            def __init__(self, _cmd, **kwargs):
+                captured['env'] = kwargs.get('env') or {}
+                self.stdout = io.StringIO('advertising\n')
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                pass
+
+            def wait(self):
+                return 0
+
+        with mock.patch.object(sender.subprocess, 'Popen', side_effect=FakeProc):
+            with sender.Beacon(script='fake-beacon.ps1') as b:
+                self.assertTrue(b.on)
+        self.assertEqual(captured['env'].get('NEKODROP_BEACON_PARENT_PID'), str(os.getpid()))
+
+
 if __name__ == '__main__':
     unittest.main()
