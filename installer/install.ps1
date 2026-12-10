@@ -783,6 +783,26 @@ public static extern bool MoveFileEx(string from, string to, int flags);
       } catch { "    nekodrop-shell.dll is in use and could not be moved aside: $($_.Exception.Message)" }
     }
   }
+  # A radio exe can be held by a SYSTEM process that will not die: a stuck
+  # WinUSB I/O leaves a zombie whose image is still mapped, so the copy cannot
+  # overwrite it. Windows still allows renaming a running image, so move it
+  # aside and replace it; the old image is removed at the next reboot.
+  if (-not ('NekoDrop.MoveLater' -as [type])) {
+    Add-Type -Namespace NekoDrop -Name MoveLater -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string from, string to, int flags);'
+  }
+  Get-ChildItem -LiteralPath $Target -Recurse -Filter '*.exe' -Force -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      try {
+        $f = [IO.File]::Open($_.FullName, 'Open', 'ReadWrite', 'None'); $f.Close()
+      } catch {
+        $aside = "$($_.FullName).$((Get-Date).ToString('yyyyMMddHHmmss')).old"
+        try {
+          Move-Item -LiteralPath $_.FullName -Destination $aside -Force -ErrorAction Stop
+          [NekoDrop.MoveLater]::MoveFileEx($aside, $null, 4) | Out-Null  # MOVEFILE_DELAY_UNTIL_REBOOT
+          "    $($_.Name) is locked by a running process: moved aside, removed after the next reboot"
+        } catch { "    $($_.Name) is locked and could not be moved aside: $($_.Exception.Message)" }
+      }
+    }
   # A file can stay locked a moment after its process exits (or a process may
   # have been started again meanwhile): retry, and say who holds it.
   for ($try = 1; ; $try++) {
