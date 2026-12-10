@@ -298,8 +298,8 @@ SNIFF_OPEN_NEW = NL.join([
     '    } else if (a == "--tx") use_tx = true;',
     '  }',
     '  WiFiDriver driver(logger);',
-    '  std::unique_ptr<IRadio> radio;',
     '  devourer::DeviceSession usb_session{logger};',
+    '  std::unique_ptr<IRadio> radio_owner;',
     '  if (!usb_id.empty()) {',
     '    uint16_t vid = 0, pid = 0;',
     '    if (std::sscanf(usb_id.c_str(), "%hx:%hx", &vid, &pid) != 2 ||',
@@ -324,14 +324,18 @@ SNIFF_OPEN_NEW = NL.join([
     '    }',
     '    usb_session.adopt_handle(handle);',
     '    usb_session.adopt_lock(lock);',
-    '    radio = driver.CreateRadio(handle, ctx, lock, devourer::DeviceConfig{});',
+    '    radio_owner = driver.CreateRadio(handle, ctx, lock, devourer::DeviceConfig{});',
     '  } else {',
     '    auto transport = devourer::PcieTransport::Open("win", logger);',
     '    if (!transport) return 1;',
-    '    radio = driver.CreateRadioPcie(std::move(transport),',
-    '                                   devourer::DeviceConfig{});',
+    '    radio_owner = driver.CreateRadioPcie(std::move(transport),',
+    '                                         devourer::DeviceConfig{});',
     '  }',
-    '  if (!radio) return 1;',
+    '  if (!radio_owner) return 1;',
+    '  /* Hand the radio to DeviceSession so it destructs before libusb closes',
+    '   * (the upstream review caught the reverse order). */',
+    '  usb_session.adopt_device(std::move(radio_owner));',
+    '  IRadio *radio = usb_session.device();',
     '',
 ])
 SNIFF_INIT_OLD = NL.join([
@@ -384,3 +388,153 @@ if 'awdl_sniff PRIVATE' not in ctext:
         print('radio/CMakeLists.txt: awdl_sniff include path added')
     else:
         sys.exit('radio/CMakeLists.txt: awdl_sniff target moved; update patch-radio-usb.py')
+
+# USB data TX must be pipelined. send_packet's synchronous bulk-OUT blocks the
+# pipe thread until the card consumes each frame, so the card never holds more
+# than one MPDU and cannot build A-MPDUs: TX stays latency-bound (~0.4 MB/s).
+# ITransport::tx_async is the fire-and-forget hot path (Jaguar1 uses it); post
+# the URB and reap completions on the next submit so the card can aggregate.
+adapter = root / 'upstream' / 'devourer' / 'src' / 'RtlAdapter.h'
+atext = adapter.read_text(encoding='utf-8')
+AD_OLD = NL.join([
+    '  int bulk_send_data_sync_ep(uint8_t ep, uint8_t *packet, size_t length,',
+    '                             int timeout_ms) {',
+    '    return _transport->tx_sync_data(ep, packet, length, timeout_ms);',
+    '  }',
+    '  void bulk_clear_halt(uint8_t ep) { _transport->clear_halt(ep); }',
+    '',
+])
+AD_NEW = NL.join([
+    '  int bulk_send_data_sync_ep(uint8_t ep, uint8_t *packet, size_t length,',
+    '                             int timeout_ms) {',
+    '    return _transport->tx_sync_data(ep, packet, length, timeout_ms);',
+    '  }',
+    '  /* Fire-and-forget data TX (ITransport::tx_async): post the URB and reap',
+    '   * completions on the next submit. The pipelined USB send path - it lets',
+    '   * the card hold several MPDUs at once and build A-MPDUs. */',
+    '  bool bulk_send_data_async_ep(uint8_t ep, uint8_t *packet, size_t length,',
+    '                               unsigned timeout_ms) {',
+    '    return _transport->tx_async(ep, packet, length, timeout_ms);',
+    '  }',
+    '  void bulk_clear_halt(uint8_t ep) { _transport->clear_halt(ep); }',
+    '',
+])
+if 'bulk_send_data_async_ep' in atext:
+    print('RtlAdapter.h: async data TX wrapper already present')
+else:
+    if atext.count(AD_OLD) != 1:
+        sys.exit('RtlAdapter.h: bulk_send_data_sync_ep moved; update patch-radio-usb.py')
+    adapter.write_text(atext.replace(AD_OLD, AD_NEW), encoding='utf-8')
+    print('RtlAdapter.h: bulk_send_data_async_ep (pipelined USB TX) added')
+
+dtext = dev.read_text(encoding='utf-8')
+ASYNC_OLD = NL.join([
+    '  if (use_data_q)',
+    '    ep = _tx_data_q;',
+    '  int rc = _device.bulk_send_data_sync_ep(ep, buf.data(),',
+    '',
+])
+ASYNC_NEW = NL.join([
+    '  if (use_data_q)',
+    '    ep = _tx_data_q;',
+    '  /* USB: pipeline the frame plane. A synchronous bulk-OUT blocks the pipe',
+    '   * thread until the card consumes each frame, so the card never holds more',
+    '   * than one MPDU and cannot build A-MPDUs - TX stays latency-bound. tx_async',
+    '   * posts the URB and reaps completions on the next submit (bounded by',
+    '   * kMaxInflight), letting the card aggregate. PCIe keeps the sync path: its',
+    '   * doorbell batching (tx_kick) already pipelines the ring. */',
+    '  if (_device.is_usb()) {',
+    '    if (!_device.bulk_send_data_async_ep(ep, buf.data(), buf.size(), 1000)) {',
+    '      _logger->error("Kestrel: send_packet bulk-OUT ep 0x{:02x} async submit "',
+    '                     "failed (wanted {})", ep, buf.size());',
+    '      return false;',
+    '    }',
+    '    return true;',
+    '  }',
+    '  int rc = _device.bulk_send_data_sync_ep(ep, buf.data(),',
+    '',
+])
+if 'pipeline the frame plane' in dtext:
+    print('RtlKestrelDevice.cpp: USB async TX already present')
+else:
+    if dtext.count(ASYNC_OLD) != 1:
+        sys.exit('RtlKestrelDevice.cpp: send_packet submission moved; update patch-radio-usb.py')
+    dev.write_text(dtext.replace(ASYNC_OLD, ASYNC_NEW), encoding='utf-8')
+    print('RtlKestrelDevice.cpp: USB data TX pipelined (tx_async)')
+
+# The destructor comment predates the pipelined USB send path: quiesce_tx now
+# drains outstanding USB TX URBs (it was inert when send_packet was synchronous).
+dtext = dev.read_text(encoding='utf-8')
+DTOR_OLD = NL.join([
+    '  /* Inert on this generation (its send path is synchronous), but the invariant',
+    '   * belongs to every device: nothing gets released while a transfer the',
+    '   * transport still owns is outstanding. */',
+    '',
+])
+DTOR_NEW = NL.join([
+    '  /* USB TX is pipelined (tx_async), so this drains the outstanding URBs before',
+    '   * teardown; the PCIe ring is quiesced below. The invariant belongs to every',
+    '   * device: nothing gets released while a transfer the transport still owns is',
+    '   * outstanding. */',
+    '',
+])
+if 'USB TX is pipelined (tx_async), so this drains' in dtext:
+    print('RtlKestrelDevice.cpp: destructor comment already updated')
+else:
+    if dtext.count(DTOR_OLD) != 1:
+        sys.exit('RtlKestrelDevice.cpp: destructor comment moved; update patch-radio-usb.py')
+    dev.write_text(dtext.replace(DTOR_OLD, DTOR_NEW), encoding='utf-8')
+    print('RtlKestrelDevice.cpp: destructor comment reflects pipelined USB TX')
+
+# USB auto rate: the firmware delivers no per-frame TX verdict to the host (the
+# store-and-forward release path recycles pages internally), so the adaptive
+# ladder has no feedback to climb on and pins to the non-aggregated base rate.
+# Operate at an aggregated rate directly; PCIe keeps the adaptive ladder.
+text = radio.read_text(encoding='utf-8')
+DR_SIG_OLD = ('std::optional<std::vector<DataRate>> data_rates(const std::string &spec,' + NL +
+              '                                                uint8_t width_mhz) {' + NL)
+DR_SIG_NEW = ('std::optional<std::vector<DataRate>> data_rates(const std::string &spec,' + NL +
+              '                                                uint8_t width_mhz,' + NL +
+              '                                                bool usb = false) {' + NL)
+DR_BODY_OLD = '  std::vector rates{as_given, *data_rate("MCS7", width_mhz)};' + NL
+DR_BODY_NEW = NL.join([
+    '  /* USB: the firmware delivers no per-frame TX verdict to the host (the',
+    '   * store-and-forward release path recycles pages internally), so the ladder',
+    '   * has no feedback to climb on. Operate at an aggregated rate directly; the',
+    '   * card retries each frame internally and the AirDrop ARQ recovers any loss.',
+    '   * PCIe keeps the adaptive ladder below, fed by its release-report queue. */',
+    '  if (usb) {',
+    '    const char *top = width_mhz == 80 ? "VHT2SS_MCS7/80/SGI" : "MCS7";',
+    '    const auto rate = data_rate(top, width_mhz);',
+    '    if (!rate) return std::nullopt;',
+    '    return std::vector{*rate};',
+    '  }',
+    '  std::vector rates{as_given, *data_rate("MCS7", width_mhz)};',
+    '',
+])
+DR_CALL1_OLD = '  if (!data_rates(options.data_rate, options.width_mhz)) return std::nullopt;' + NL
+DR_CALL1_NEW = NL.join([
+    '  if (!data_rates(options.data_rate, options.width_mhz, !options.usb_id.empty()))',
+    '    return std::nullopt;',
+    '',
+])
+DR_CALL2_OLD = '  session.data_rates = *data_rates(options->data_rate, options->width_mhz);' + NL
+DR_CALL2_NEW = NL.join([
+    '  session.data_rates =',
+    '      *data_rates(options->data_rate, options->width_mhz,',
+    '                  !options->usb_id.empty());',
+    '',
+])
+if 'bool usb = false' in text:
+    print('winawdl_radio.cpp: USB auto aggregated rate already set')
+else:
+    for what, old in (('the data_rates signature', DR_SIG_OLD),
+                      ('the data_rates body', DR_BODY_OLD),
+                      ('the data_rates validation call', DR_CALL1_OLD),
+                      ('the data_rates session call', DR_CALL2_OLD)):
+        if text.count(old) != 1:
+            sys.exit(f'winawdl_radio.cpp: {what} moved; update patch-radio-usb.py')
+    text = (text.replace(DR_SIG_OLD, DR_SIG_NEW).replace(DR_BODY_OLD, DR_BODY_NEW)
+                .replace(DR_CALL1_OLD, DR_CALL1_NEW).replace(DR_CALL2_OLD, DR_CALL2_NEW))
+    radio.write_text(text, encoding='utf-8')
+    print('winawdl_radio.cpp: USB auto uses an aggregated rate (no TX-verdict feedback)')
