@@ -1,6 +1,6 @@
 # Xiaomi HyperOS Share on Intel AC 3165
 
-This guide describes the LAN-share-only install path for Intel Dual Band Wireless-AC 3165 (`PCI\\VEN_8086&DEV_3165`) with Xiaomi / Redmi phones.
+This guide describes the LAN-share-only install path for Intel Dual Band Wireless-AC 3165 (`PCI\VEN_8086&DEV_3165`) with Xiaomi / Redmi phones.
 
 The AC 3165 is **not** an AirDrop/AWDL radio supported by nekodrop. It can still run nekodrop's LAN-based share protocols: Windows keeps its normal Intel Wi-Fi driver, and Xiaomi HyperOS Share communicates over the existing local network. No Wi-Fi driver replacement, AWDL radio takeover, or nekodrop TAP adapter is used.
 
