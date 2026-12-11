@@ -819,4 +819,13 @@ if guard not in text:
                     let retryable = e.contains("-27952")'''
     if text.count(old) != 1:
         sys.exit('main.rs: client profile retry moved')
-    path.write_text(text.replace(old, new, 1), encoding='utf-8')
+    text = text.replace(old, new, 1)
+# The token is requested after sign-in. Persistent Apple outages still defer
+# certificate issuance and keep the authenticated session for the normal refresh.
+old = 'Err(gsa::Fault::Busy(_) | gsa::Fault::Unreachable(_)) => return Ok(SignedIn::Later),'
+new = 'Err(gsa::Fault::Busy(..) | gsa::Fault::Unreachable(_)) => return Ok(SignedIn::Later),'
+if new not in text:
+    if text.count(old) != 1:
+        sys.exit('main.rs: deferred token recovery moved')
+    text = text.replace(old, new, 1)
+path.write_text(text, encoding='utf-8')
