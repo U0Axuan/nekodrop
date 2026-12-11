@@ -475,6 +475,7 @@
   "relay.samePair": "來源和去向不能是同一台裝置",
   "relay.needMta": "{0} 需要先開啟互傳聯盟",
   "relay.needLocalSend": "{0} 需要先開啟 LocalSend 互傳",
+  "relay.localSendSource": "LocalSend 寄件人需要手動確認，無法作為自動中繼來源。",
   "relay.needAirDrop": "{0} 需要電腦處於「允許接收」",
   "relay.noTargetTitle": "沒找到 {0}",
   "set.keepMac": "同時連 Wi-Fi 時沿用電腦原來的 MAC 位址",

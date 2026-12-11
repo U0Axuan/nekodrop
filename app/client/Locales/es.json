@@ -475,6 +475,7 @@
   "relay.samePair": "La fuente y el destino deben ser diferentes dispositivos",
   "relay.needMta": "{0} necesitan Android Comparte conectado",
   "relay.needLocalSend": "{0} necesitan LocalSend",
+  "relay.localSendSource": "Los remitentes de LocalSend no pueden ser el origen de un reenvío automático.",
   "relay.needAirDrop": "{0} necesitan recibir en",
   "relay.noTargetTitle": "{0} No se ha encontrado",
   "set.keepMac": "Mantenga esta dirección MAC del PC en modo Concurrent",

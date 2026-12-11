@@ -10,6 +10,22 @@ internal static class RelaySelfTest
         var folder = Directory.CreateTempSubdirectory("nekodrop-relay-");
         try
         {
+            if (!ProtocolCatalog.Create().Single(spec => spec.Name == LocalSendEngine.ProtocolName).UntrustedNames)
+                throw new InvalidOperationException("LocalSend display names must not opt into remembered acceptance");
+            var localSend = new RelayEnd(RelayEnd.LocalSend, "ls:fixture", "LocalSend fixture");
+            var airDrop = new RelayEnd(RelayEnd.AirDrop, "AirDrop fixture", "AirDrop fixture");
+            var settings = new Settings { LocalSendOn = true, Discoverable = true };
+            if (Relay.Blocker(new(localSend, airDrop), settings) != L.T("relay.localSendSource") ||
+                Relay.Blocker(new(airDrop, localSend), settings) != "")
+                throw new InvalidOperationException("LocalSend can be a relay destination but cannot authorize an incoming relay");
+            if (App.ShouldAutoAcceptOffer("off", true, true, false, true, false, false, true) ||
+                App.ShouldAutoAcceptOffer("contacts", true, true, false, true, false, true, true) ||
+                !App.ShouldAutoAcceptOffer("everyone", true, true, false, true, false, false, false) ||
+                App.ShouldAutoAcceptOffer("everyone", false, true, false, true, false, false, false) ||
+                !App.ShouldAutoAcceptOffer("contacts", false, true, true, true, false, false, false) ||
+                !App.ShouldAutoAcceptOffer("off", false, false, false, true, true, false, false))
+                throw new InvalidOperationException("Incoming offer policy changed for LocalSend, bridges or trusted senders");
+
             var still = Path.Combine(folder.FullName, "photo.jpg");
             var video = Path.Combine(folder.FullName, "photo.mp4");
             File.WriteAllBytes(still, [1]);

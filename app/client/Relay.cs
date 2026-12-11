@@ -116,10 +116,11 @@ public static class Relay
         return false;
     }
 
-    /// <summary>Why this rule cannot work right now ("" when it can): an end's protocol is off.</summary>
+    /// <summary>Why this rule cannot work right now ("" when it can).</summary>
     public static string Blocker(RelayRule rule, Settings s)
     {
         if (rule.From.Same(rule.To)) return L.T("relay.samePair");
+        if (rule.From.Protocol == RelayEnd.LocalSend) return L.T("relay.localSendSource");
         foreach (var end in new[] { rule.From, rule.To })
         {
             if (end.Protocol == RelayEnd.Mta && !s.MtaOn) return L.F("relay.needMta", end.Name);

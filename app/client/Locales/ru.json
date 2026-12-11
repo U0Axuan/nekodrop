@@ -539,6 +539,7 @@
   "relay.samePair": "Источник и получатель должны быть разными устройствами",
   "relay.needMta": "Для {0} нужно включить Android Share",
   "relay.needLocalSend": "Для {0} нужно включить LocalSend",
+  "relay.localSendSource": "Отправители LocalSend не могут быть источниками автоматической пересылки.",
   "relay.needAirDrop": "Для {0} нужно включить приём",
   "relay.noTargetTitle": "Устройство {0} не найдено",
   "set.keepMac": "Сохранять MAC-адрес этого компьютера в совместном режиме",
