@@ -254,6 +254,9 @@
                            Content="{local:T mode.ondemand}" Tag="{local:T mode.ondemand.hint}"/>
               <RadioButton x:Name="ModeOff" Style="{DynamicResource ModeCard}" GroupName="mode"
                            Content="{local:T mode.off}" Tag="{local:T mode.off.hint}"/>
+              <TextBlock x:Name="LanShareOnlyNote" Visibility="Collapsed" Margin="0,8,0,0"
+                         Style="{StaticResource Sub12}" TextWrapping="Wrap"
+                         Text="LAN-share-only mode: Windows keeps its native Wi-Fi driver; AirDrop radio controls are unavailable."/>
               <Border Style="{DynamicResource Rule}" Margin="0,12"/>
               <DockPanel>
                 <CheckBox x:Name="KeepMacBox" DockPanel.Dock="Right" Style="{DynamicResource WinToggle}" Margin="12,0,0,0"/>

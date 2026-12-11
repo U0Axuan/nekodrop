@@ -183,6 +183,8 @@ public sealed class Settings
         }
         catch (Exception) { }
         var fresh = new Settings();
+        // AC 3165 LAN-share-only installs include Xiaomi Share and start its one-time account setup.
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "lan-share-only"))) fresh.XiaomiShareOn = true;
         Modules.Apply(fresh);
         return fresh;
     }

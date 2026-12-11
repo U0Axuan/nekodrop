@@ -55,6 +55,8 @@ $SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '
 # call a device wireless by its vendor alone: Intel and Realtek make Ethernet
 # chips too (10EC:8168, 8086:15xx), which must not show up here.
 $WifiChips = @{
+  # Intel AC 3165 cannot run AWDL; it can still use LAN share protocols under Windows' driver.
+  '8086:3165' = @('lan-share-only', 'Intel Dual Band Wireless-AC 3165')
   # Intel cards cards.h knows but cannot run: no firmware upstream.
   '8086:2720' = @('intel-fw', 'Intel QnJ')
   '8086:2726' = @('intel-fw', 'Intel SnJ')
@@ -119,6 +121,7 @@ $WifiChips = @{
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
+  'lan-share-only' = @('not supported for AirDrop; LAN-share-only mode is available', 'Keep the Windows Wi-Fi driver. Xiaomi HyperOS Share uses the normal LAN; nekodrop must not take over this card.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
@@ -216,6 +219,12 @@ function Format-CnviWifi7Message($dev) {
 function Test-SupportedWifiCard($dev) {
   return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-UnportedCnviRadio $dev) -and
           -not (Test-UnportedBe211 $dev.InstanceId $dev.FriendlyName))
+}
+
+# AC 3165 is deliberately not an AirDrop/AWDL card. Keep its Windows driver
+# bound and use LAN protocols such as Xiaomi HyperOS Share instead.
+function Test-LanShareOnlyWifiCard($dev) {
+  return ($null -ne $dev -and "$($dev.InstanceId)" -match '^PCI\\VEN_8086&DEV_3165(?=&|\\|$)')
 }
 $Be211UnsupportedMessage = 'This PC has an Intel BE211 (PCI\VEN_8086&DEV_A840). It uses a WH radio and different firmware from the BE201; nekodrop does not support it.'
 $NoSupportedCard = 'This PC has no Wi-Fi card nekodrop supports (Intel AX201, AX200, AX203, AX210, AX211, AX411, 9560 on Qu, BE200/BE201 (experimental), Realtek RTL8852BE/RTL8852CE/RTL8922AE, or MediaTek MT7902/MT7921/MT7922/MT7925/MT7927 (experimental)); nekodrop cannot run here.'
@@ -357,6 +366,14 @@ function Resolve-NekoModules([string]$Spec) {
   if (-not ($chosen | Where-Object { $_ -in 'radar', 'list', 'grid' })) { $chosen = @($chosen) + 'radar' }
   # Keep the order of $NekoModules so modules.json is stable.
   return [pscustomobject]@{ Chosen = @($all | Where-Object { $_ -in $chosen }) }
+}
+
+# The AC 3165 LAN-only path must include the Xiaomi module without removing
+# modules the user already had selected.
+function Get-LanShareModules([string]$Spec) {
+  $selected = @(Resolve-NekoModules $Spec).Chosen
+  if ($selected -notcontains 'xiaomi') { $selected += 'xiaomi' }
+  return @(Resolve-NekoModules ($selected -join ',')).Chosen
 }
 
 if ($SelfTest) {
@@ -507,6 +524,12 @@ if ($SelfTest) {
   if ((Classify-WifiCard 'PCI\VEN_8086&DEV_272B&SUBSYS_00F48086').Kind -ne 'intel-be-exp') {
     $fail += '8086:272B not classified as intel-be-exp'
   }
+  $ac3165 = Dev 'PCI\VEN_8086&DEV_3165&SUBSYS_44108086&REV_79' 'Intel(R) Dual Band Wireless-AC 3165'
+  if (-not (Test-LanShareOnlyWifiCard $ac3165) -or (Test-SupportedWifiCard $ac3165) -or
+      (Classify-WifiCard $ac3165.InstanceId $ac3165.FriendlyName).Kind -ne 'lan-share-only') {
+    $fail += 'Intel AC 3165 must be LAN-share-only, never AirDrop-supported'
+  }
+  if (Test-LanShareOnlyWifiCard (Dev 'PCI\VEN_8086&DEV_31650&SUBSYS_44108086' 'Intel AC 3165')) { $fail += '5-digit DEV_31650 matched as AC 3165' }
   # BE200 is taken like the other cards (experimental), with the 4-hex boundary.
   if ('PCI\VEN_8086&DEV_272B&SUBSYS_00F48086&REV_1A\4&1' -notmatch $SupportedCardPattern) { $fail += '8086:272B not accepted' }
   # A840 is experimental unless Intel's driver identifies it as BE211.
@@ -631,6 +654,8 @@ if ($SelfTest) {
   if (($mods.Chosen -join ',') -ne 'radar') { $fail += "modules empty: $($mods.Chosen -join ',')" }
   $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
+  if ((Get-LanShareModules '' -join ',') -ne 'xiaomi,radar') { $fail += 'LAN-only install does not include Xiaomi Share' }
+  if ((Get-LanShareModules 'quickshare,radar' -join ',') -ne 'quickshare,xiaomi,radar') { $fail += 'LAN-only install did not preserve selected modules' }
   # -Modules auto: an update never takes away what an install had.
   $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
   New-Item -ItemType Directory -Force $autoDir | Out-Null
@@ -697,27 +722,35 @@ function Step($what, [scriptblock]$do) {
   if (-not $DryRun) { & $do }
 }
 
+$lanShareOnly = $false
+$wasLanShareOnly = Test-Path -LiteralPath (Join-Path $Target 'lan-share-only')
 $pnpAll = @(Get-PnpDevice -PresentOnly)
 if (-not ($pnpAll | Where-Object { Test-SupportedWifiCard $_ })) {
-  $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
-  if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
-  $unportedBe211 = $pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName } | Select-Object -First 1
-  if ($unportedBe211) {
-    if ($unportedBe211.InstanceId -match '^PCI\\VEN_8086&DEV_E440(?=&|\\|$)') {
-      throw 'Panther Lake E440: nekodrop supports the AX211 GF variant (SUBSYS_00948086). This subsystem is not on that list.'
+  $lanShareCard = $pnpAll | Where-Object { Test-LanShareOnlyWifiCard $_ } | Select-Object -First 1
+  if ($lanShareCard) {
+    $lanShareOnly = $true
+    '  Intel AC 3165 detected: LAN-share-only mode; Windows keeps the native Wi-Fi driver and Xiaomi Share uses the local network.'
+  } else {
+    $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
+    if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
+    $unportedBe211 = $pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName } | Select-Object -First 1
+    if ($unportedBe211) {
+      if ($unportedBe211.InstanceId -match '^PCI\\VEN_8086&DEV_E440(?=&|\\|$)') {
+        throw 'Panther Lake E440: nekodrop supports the AX211 GF variant (SUBSYS_00948086). This subsystem is not on that list.'
+      }
+      throw $Be211UnsupportedMessage
     }
-    throw $Be211UnsupportedMessage
+    # Naming the cards is a courtesy: if reading the adapters or formatting
+    # fails, the refusal is still made, with the earlier one-line message.
+    $refusal = $null
+    try {
+      $adapters = @()
+      try { $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop) } catch { }
+      $refusal = Format-UnsupportedCardMessage (Select-WirelessDevices $pnpAll $adapters)
+    } catch { }
+    if (-not $refusal) { $refusal = $NoSupportedCard }
+    throw $refusal
   }
-  # Naming the cards is a courtesy: if reading the adapters or formatting
-  # fails, the refusal is still made, with the earlier one-line message.
-  $refusal = $null
-  try {
-    $adapters = @()
-    try { $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop) } catch { }
-    $refusal = Format-UnsupportedCardMessage (Select-WirelessDevices $pnpAll $adapters)
-  } catch { }
-  if (-not $refusal) { $refusal = $NoSupportedCard }
-  throw $refusal
 }
 
 'Files'
@@ -759,6 +792,7 @@ if ("$Modules".Trim() -eq 'auto') {
   $Modules = $auto.Spec
   "  modules: $($auto.Why)"
 }
+if ($lanShareOnly) { $Modules = (Get-LanShareModules $Modules) -join ',' }
 $moduleSet = Resolve-NekoModules $Modules
 "  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"
 Step "copy to $Target" {
@@ -836,6 +870,11 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   # Record which modules are on for the client (Modules.cs) and the plugin store.
   $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
+  if ($lanShareOnly) {
+    [IO.File]::WriteAllText((Join-Path $Target 'lan-share-only'), 'Intel AC 3165: Windows native Wi-Fi; LAN share protocols only; AirDrop radio disabled.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
+  } else {
+    Remove-Item -LiteralPath (Join-Path $Target 'lan-share-only') -Force -ErrorAction SilentlyContinue
+  }
   # shell\ in the stage holds signtool.exe and its side-by-side SDK DLLs (~5.6 MB)
   # used only while installing below; the client only needs nekodrop-shell.msix.
   $srcMsix = Join-Path $Source 'shell\nekodrop-shell.msix'
@@ -891,6 +930,10 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   }
 }
 
+if ($lanShareOnly) {
+  'Driver'
+  '  skipped: Intel AC 3165 remains bound to the Windows vendor driver; no AWDL/register-proxy driver, WinUSB driver, or signing certificate is installed.'
+} else {
 'Driver'
 $driver = Join-Path $Target 'driver'
 # The WinUSB package for the USB adapters. Optional in the stage: a PCI-only
@@ -1009,11 +1052,16 @@ Step 'add the driver packages to the store (binds nothing)' {
     if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the WinUSB driver ($LASTEXITCODE)" }
   }
 }
+}
 
 'Network'
-Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
-  try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
-  catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+if ($lanShareOnly) {
+  '  TAP adapter skipped: LAN share protocols use the existing Windows network interface.'
+} else {
+  Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
+    try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
+    catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+  }
 }
 Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -1030,28 +1078,70 @@ Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Hua
       "    removed $($blocked.Count) conflicting Windows Firewall block rule(s) for nekodrop"
     }
   } catch { }
-  $common = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'fe80::/64' }
-  # Three separated ranges so a 100-port Hyper-V/WinNAT excluded block (#30) cannot cover all of them.
-  New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop receiver' -Protocol TCP -LocalPort '8771-8779', '18771-18779', '28771-28779' | Out-Null
-  New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop discovery' -Protocol UDP -LocalPort 5353 | Out-Null
-  $pyExe = Join-Path $Target 'python\python.exe'
-  if (Test-Path -LiteralPath $pyExe) {
-    New-NetFirewallRule -Group $FirewallGroup -DisplayName 'nekodrop AirDrop engine' -Direction Inbound -Action Allow -Profile Any -Program $pyExe -RemoteAddress 'fe80::/64', 'LocalSubnet' | Out-Null
-  }
   $lan = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'LocalSubnet' }
+  if (-not $lanShareOnly) {
+    $common = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'fe80::/64' }
+    # Three separated ranges so a 100-port Hyper-V/WinNAT excluded block (#30) cannot cover all of them.
+    New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop receiver' -Protocol TCP -LocalPort '8771-8779', '18771-18779', '28771-28779' | Out-Null
+    New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop discovery' -Protocol UDP -LocalPort 5353 | Out-Null
+    $pyExe = Join-Path $Target 'python\python.exe'
+    if (Test-Path -LiteralPath $pyExe) {
+      New-NetFirewallRule -Group $FirewallGroup -DisplayName 'nekodrop AirDrop engine' -Direction Inbound -Action Allow -Profile Any -Program $pyExe -RemoteAddress 'fe80::/64', 'LocalSubnet' | Out-Null
+    }
+  }
+  # LAN protocols are scoped to the local subnet. Xiaomi Lyra discovery uses mDNS;
+  # its legacy QR receive fallback listens on TCP 38181-38200.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Android Share' -Protocol TCP -LocalPort '38771-38779' | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop Android Share probe' -Protocol UDP -LocalPort '38772-38780' | Out-Null
-  # LocalSend (protocol v2): HTTPS server and multicast discovery on 53317.
   New-NetFirewallRule @lan -DisplayName 'nekodrop LocalSend' -Protocol TCP -LocalPort 53317 | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop LocalSend discovery' -Protocol UDP -LocalPort 53317 | Out-Null
-  # Quick Share stays opt-in in the UI; the worker binds only a local IPv4 interface.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Quick Share' -Protocol TCP -LocalPort 53318 | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop Quick Share discovery' -Protocol UDP -LocalPort 5353 | Out-Null
-  # Huawei Share (experimental, opt-in): CoAP discovery and the worker's receive ports.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share' -Protocol TCP -LocalPort '38790-38819' | Out-Null
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share discovery' -Protocol UDP -LocalPort 5684 | Out-Null
-  # Xiaomi Share / ShareMe (experimental, opt-in): QR-paired TCP control and file host.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share' -Protocol TCP -LocalPort '38181-38200' | Out-Null
+  New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share discovery' -Protocol UDP -LocalPort 5353 | Out-Null
+}
+
+if ($lanShareOnly) {
+  Step 'keep AirDrop off and preserve its previous mode for a later supported-card install' {
+    $configPath = Join-Path $LogDir 'service.json'
+    $backupPath = Join-Path $LogDir 'lan-share-only.previous-mode'
+    if (Test-Path -LiteralPath $configPath) {
+      $serviceConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+      if ($null -eq $serviceConfig) { $serviceConfig = [pscustomobject]@{} }
+      $previousMode = [string]$serviceConfig.Mode
+    } else {
+      $serviceConfig = [pscustomobject]@{}
+      $previousMode = 'Concurrent'
+    }
+    if ($previousMode -notin @('Concurrent', 'OnDemand', 'Off')) { $previousMode = 'Concurrent' }
+    if (-not (Test-Path -LiteralPath $backupPath)) {
+      [IO.File]::WriteAllText($backupPath, $previousMode, (New-Object Text.UTF8Encoding $false))
+    }
+    $serviceConfig | Add-Member -MemberType NoteProperty -Name Mode -Value 'Off' -Force
+    $tmp = $configPath + '.tmp'
+    [IO.File]::WriteAllText($tmp, ($serviceConfig | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $configPath -Force
+  }
+} elseif ($wasLanShareOnly) {
+  Step 'restore the AirDrop mode saved before LAN-share-only installation' {
+    $configPath = Join-Path $LogDir 'service.json'
+    $backupPath = Join-Path $LogDir 'lan-share-only.previous-mode'
+    if (Test-Path -LiteralPath $backupPath) {
+      $previousMode = (Get-Content -LiteralPath $backupPath -Raw).Trim()
+      if ($previousMode -notin @('Concurrent', 'OnDemand', 'Off')) { throw "invalid saved AirDrop mode: $previousMode" }
+      $serviceConfig = if (Test-Path -LiteralPath $configPath) {
+        Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+      } else { [pscustomobject]@{} }
+      if ($null -eq $serviceConfig) { $serviceConfig = [pscustomobject]@{} }
+      $serviceConfig | Add-Member -MemberType NoteProperty -Name Mode -Value $previousMode -Force
+      $tmp = $configPath + '.tmp'
+      [IO.File]::WriteAllText($tmp, ($serviceConfig | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
+      Move-Item -LiteralPath $tmp -Destination $configPath -Force
+      Remove-Item -LiteralPath $backupPath -Force
+    }
+  }
 }
 
 'Service'

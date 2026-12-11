@@ -16,6 +16,8 @@ nekodrop 通过模块化底层驱动后端（`CardCatalog` + `radio_backend.h`�
 
 **完整跨品牌网卡兼容性文档（Intel / Realtek / MediaTek / 高通）：[docs/COMPATIBILITY.zh-CN.md](COMPATIBILITY.zh-CN.md)** · **更新日志：[CHANGELOG.md](../CHANGELOG.md)** · **底层多网卡架构：[docs/HARDWARE.md](HARDWARE.md)**
 
+**LAN-share-only 例外：** Intel Dual Band Wireless-AC 3165（`8086:3165`）虽然**不支持 AirDrop/AWDL**，但可保留 Windows 原生 Wi-Fi 驱动，通过局域网使用小米澎湃 OS 互传。详见 [AC 3165 的小米互传说明](XIAOMI-SHARE-3165.md)。
+
 当前已内置启用的网卡速览：
 
 | 网卡 | PCI ID | 固件 / 后端 | 状态 |

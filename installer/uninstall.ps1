@@ -294,8 +294,13 @@ Try-Step 'Firewall' {
   Get-NetFirewallRule -Group 'nekodrop AirDrop' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
 }
 
-# The TAP-Windows package can also be in use by another program.
-Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+# LAN-share-only installs never create the nekodrop TAP adapter. Do not remove
+# a pre-existing TAP adapter that may belong to another application.
+if (Test-Path -LiteralPath (Join-Path $Target 'lan-share-only')) {
+  Write-Host 'LAN-share-only install: leaving any pre-existing TAP adapter untouched.'
+} else {
+  Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+}
 
 Try-Step 'Files' {
   Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue

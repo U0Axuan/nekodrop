@@ -5,10 +5,33 @@ name: report-test
 on:
   workflow_dispatch:
   push:
-    paths: ['installer/report.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+    paths: ['installer/install.ps1', 'installer/report.ps1', 'installer/uninstall.ps1', 'app/client/**', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+  pull_request:
+    paths: ['installer/install.ps1', 'installer/report.ps1', 'installer/uninstall.ps1', 'app/client/**', '.github/report-fixture/**', '.github/workflows/report-test.yml']
 permissions:
   contents: read
 jobs:
+  client:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build NekoDrop client
+        shell: pwsh
+        run: dotnet publish app/client/NekoDrop.csproj -c Release -r win-x64 -o "$env:RUNNER_TEMP\client"
+      - name: Run client self-tests
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'client\nekodrop.exe'
+          $tests = @(& $exe --list-selftests | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+          if ($tests.Count -lt 10) { throw "only $($tests.Count) self-tests listed" }
+          foreach ($test in $tests) {
+            $p = Start-Process $exe -ArgumentList $test -PassThru -NoNewWindow
+            if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "$test hung" }
+            if ($p.ExitCode -ne 0) { throw "$test failed: $($p.ExitCode)" }
+          }
   report:
     runs-on: windows-2025
     steps:
@@ -18,6 +41,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force "$env:ProgramData\nekodrop" | Out-Null
           Copy-Item .github\report-fixture\ProgramData\* "$env:ProgramData\nekodrop\"
+      - name: Run install.ps1 self-tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File installer\install.ps1 -SelfTest
+          if ($LASTEXITCODE) { throw "install.ps1 -SelfTest exited $LASTEXITCODE" }
       - name: Run report.ps1 self-tests (Windows PowerShell 5.1)
         shell: powershell
         run: |

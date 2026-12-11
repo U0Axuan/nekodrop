@@ -63,6 +63,18 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         Native.Chrome(this);
         HideMissingModules();
+        if (App.LanShareOnly)
+        {
+            LanShareOnlyNote.Visibility = Visibility.Visible;
+            LanShareOnlyNote.Text = L.Code is "zh" or "zh-Hant"
+                ? "当前安装使用局域网互传模式。Windows 原生 Wi-Fi 驱动保持不变；此网卡不支持 AirDrop 无线电接管。小米互传通过现有局域网工作。"
+                : "This installation uses LAN sharing only. Windows keeps its native Wi-Fi driver; AirDrop radio takeover is unavailable. Xiaomi Share uses the existing LAN.";
+            TabHardware.Visibility = Visibility.Collapsed;
+            // The Accounts tab also contains Xiaomi Lyra sign-in; keep it visible.
+            foreach (var option in new[] { ModeConcurrent, ModeOnDemand, ModeOff }) option.IsEnabled = false;
+            KeepMacBox.IsEnabled = false;
+            QuickReleaseBox.IsEnabled = false;
+        }
         var s = A.Settings;
         NameBox.Text = s.DeviceName;
         _customFolder = s.CustomSaveFolder;

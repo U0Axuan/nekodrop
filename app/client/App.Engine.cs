@@ -17,6 +17,7 @@ public sealed partial class App
 
     void StartEngine()
     {
+        if (LanShareOnly) return;
         if (!Engine.Running && !_quitting) _ = UpdateEngine();
     }
 
@@ -30,6 +31,7 @@ public sealed partial class App
 
     Task UpdateEngine(bool restart = false)
     {
+        if (LanShareOnly) return Task.CompletedTask;
         _restartEngine |= restart || _quitting || !Settings.Discoverable;
         if (_engineBusy) return _engineWork;
         _engineBusy = true;
@@ -130,7 +132,7 @@ public sealed partial class App
     /// </summary>
     async void EngineWatchdog()
     {
-        if (_engineBusy || _checkingEngine || _quitting || !Settings.Discoverable || (string?)Service.Last?["radio"] != "on") return;
+        if (LanShareOnly || _engineBusy || _checkingEngine || _quitting || !Settings.Discoverable || (string?)Service.Last?["radio"] != "on") return;
         var revision = _engineRevision;
         _checkingEngine = true;
         int now;
