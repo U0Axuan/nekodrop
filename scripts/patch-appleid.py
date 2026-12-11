@@ -684,3 +684,139 @@ else:
         sys.exit('anisette.rs: the User-Agent header moved; update patch-appleid.py (custom headers)')
     path.write_text(text.replace(old, new, 1), encoding='utf-8')
     print('appleid: anisette.rs uses gsa::agent()')
+
+
+
+# #421: 503 is returned by GrandSlam's complete request after verification.
+# Retry the same sign-in there, not a fresh verification flow or a different
+# client profile. Log the response status, never an authentication response body.
+path = pathlib.Path(sys.argv[1]) / 'crates' / 'appleid' / 'src' / 'gsa.rs'
+text = path.read_text(encoding='utf-8')
+if 'fn after_verification_wait(' not in text:
+    edits = [
+        ('    Busy(u16),', '    Busy(u16, Option<u64>),'),
+        ('Fault::Busy(status) =>', 'Fault::Busy(status, _) =>'),
+    ]
+    for old, new in edits:
+        count = 2 if old == 'Fault::Busy(status) =>' else 1
+        if text.count(old) != count:
+            sys.exit(f'gsa.rs: HTTP retry anchor {old[:60]!r} moved')
+        text = text.replace(old, new)
+
+    start = text.index('    let bytes = res.bytes().await.map_err(|e| Fault::Unreachable(e.to_string()))?;')
+    end = text.index('    let Some(Value::Dictionary(response)) = reply.remove("Response") else {', start)
+    text = text[:start] + '''    let retry_after = res
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    if matches!(status.as_u16(), 502 | 503 | 504) {
+        crate::log_line(&format!(
+            "gsa {op} ({}): HTTP {status}, content-type={ct}, retry-after={retry_after:?}",
+            client_profile_name()
+        ));
+        return Err(Fault::Busy(status.as_u16(), retry_after));
+    }
+    let bytes = res.bytes().await.map_err(|e| Fault::Unreachable(e.to_string()))?;
+    let Ok(Value::Dictionary(mut reply)) = plist::from_bytes::<Value>(&bytes) else {
+        crate::log_line(&format!(
+            "gsa {op} ({}): HTTP {status}, content-type={ct}, not a plist",
+            client_profile_name()
+        ));
+        return Err(Fault::Other(format!("Apple's sign-in server replied with HTTP {status}")));
+    };
+''' + text[end:]
+
+    old = 'Err(e @ (Fault::Busy(502 | 503 | 504) | Fault::Unreachable(_))) if round_tries < max_tries => {'
+    new = 'Err(e) if round_tries < max_tries && retry_delay(&e, 5).is_some() => {'
+    if text.count(old) != 1:
+        sys.exit('gsa.rs: initial password retry moved')
+    text = text.replace(old, new, 1)
+    old = '''                    let wait = if client_profile_idx() == 0 { 5 + (round_tries as u64 - 1) * 5 } else { 5 };'''
+    new = '''                    let planned = if client_profile_idx() == 0 { 5 + (round_tries as u64 - 1) * 5 } else { 5 };
+                    let wait = retry_delay(&e, planned).expect("retry eligibility checked");'''
+    if text.count(old) != 1:
+        sys.exit('gsa.rs: initial retry wait moved')
+    text = text.replace(old, new, 1)
+
+    old = '''            Err(e @ (Fault::Busy(_) | Fault::Unreachable(_))) if tries < BUSY_TRIES => {
+                tries += 1;
+                say!(
+                    "Apple's sign-in server is busy ({}); trying again in 30 s ({tries}/{BUSY_TRIES})",
+                    e.brief()
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            }'''
+    new = '''            Err(e @ (Fault::Busy(..) | Fault::Unreachable(_))) => {
+                let Some(wait) = after_verification_wait(&e, tries) else {
+                    return Err(format!("Apple's sign-in server is still unavailable after verification ({})", e.brief()));
+                };
+                tries += 1;
+                say!(
+                    "Verification accepted. Apple sign-in is busy ({}); retrying in {wait} s ({tries}/{BUSY_TRIES})",
+                    e.brief()
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            }'''
+    if text.count(old) != 1:
+        sys.exit('gsa.rs: post-verification retry moved')
+    text = text.replace(old, new, 1)
+
+    old = '''            Err(e @ (Fault::Busy(_) | Fault::Unreachable(_))) => {
+                let Some(&wait) = waits.next() else { return Err(e) };'''
+    new = '''            Err(e @ (Fault::Busy(..) | Fault::Unreachable(_))) => {
+                let Some(wait) = waits.next().and_then(|&delay| retry_delay(&e, delay)) else { return Err(e) };'''
+    if text.count(old) != 1:
+        sys.exit('gsa.rs: token retry moved')
+    text = text.replace(old, new, 1)
+
+    pos = text.index('async fn password_round(')
+    pos = text.rfind('\n///', 0, pos)
+    if pos < 0:
+        sys.exit('gsa.rs: password_round docs moved')
+    helpers = '''
+/// A long Retry-After means leave the next attempt to the user rather than
+/// suspending their sign-in indefinitely or retrying earlier than requested.
+fn retry_delay(error: &Fault, fallback: u64) -> Option<u64> {
+    match error {
+        Fault::Busy(502 | 503 | 504, Some(seconds)) if *seconds <= 120 => Some(fallback.max(*seconds)),
+        Fault::Busy(502 | 503 | 504, None) | Fault::Unreachable(_) => Some(fallback),
+        _ => None,
+    }
+}
+
+fn after_verification_wait(error: &Fault, tries: u32) -> Option<u64> {
+    const DELAYS: [u64; BUSY_TRIES as usize] = [15, 25, 30, 35, 40, 45];
+    DELAYS.get(tries as usize).and_then(|&delay| retry_delay(error, delay))
+}
+
+#[cfg(test)]
+mod nekodrop_gsa_retry_tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_preserves_backoff_and_long_waits_stop_this_run() {
+        assert_eq!(after_verification_wait(&Fault::Busy(503, Some(56)), 0), Some(56));
+        assert_eq!(after_verification_wait(&Fault::Busy(503, Some(1)), 0), Some(15));
+        assert_eq!(after_verification_wait(&Fault::Busy(503, Some(121)), 0), None);
+        assert_eq!(after_verification_wait(&Fault::Busy(503, None), BUSY_TRIES), None);
+        assert_eq!(after_verification_wait(&Fault::Busy(401, None), 0), None);
+        assert_eq!(after_verification_wait(&Fault::Unreachable("fixture".into()), 0), Some(15));
+    }
+}
+'''
+    text = text[:pos] + '\n' + helpers + text[pos:]
+    path.write_text(text, encoding='utf-8')
+
+path = pathlib.Path(sys.argv[1]) / 'crates' / 'appleid' / 'src' / 'main.rs'
+text = path.read_text(encoding='utf-8')
+guard = "is still unavailable after verification"
+if guard not in text:
+    old = '                    let retryable = e.contains("-27952")'
+    new = '''                    if e.starts_with("Apple's sign-in server is still unavailable after verification") {
+                        return Err(e);
+                    }
+                    let retryable = e.contains("-27952")'''
+    if text.count(old) != 1:
+        sys.exit('main.rs: client profile retry moved')
+    path.write_text(text.replace(old, new, 1), encoding='utf-8')
