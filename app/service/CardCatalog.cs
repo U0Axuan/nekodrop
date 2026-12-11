@@ -70,12 +70,9 @@ public static class CardCatalog
     const string ProxyProvider = "winairdrop project";
     // Killer (Rivet Networks) cards are Intel chips with Intel's driver repackaged.
     static readonly string[] IntelProviders = ["Intel", "Killer", "Rivet Networks"];
-    // Intel BE200 (Bz/Gl, Wi-Fi 7): experimental MLD station (Concurrent &
-    // on-demand, 2.4/5 GHz), no A-MPDU, no fast-send window, no kernel driver.
-    /* No Concurrent Wi-Fi for now: setting up the MLD station made the BE200 firmware
-     * assert on every start (#153, LINK_CONFIG timed out, then SYSASSERT). It runs on
-     * demand until that is fixed on hardware. */
-    static readonly AdapterCapabilities Be200Caps = new(false, false, false, false, 0x2000);
+    // Intel BE200 (Bz/Gl, Wi-Fi 7, FM radio): concurrent Wi-Fi via late_listener
+    // (matching BE201) + fast-send window (--tx-window 64); no A-MPDU TX or kernel driver yet.
+    static readonly AdapterCapabilities Be200Caps = new(true, true, false, false, 0x2000);
     // BE201 (FM radio, integrated CNVi): iwxradio creates the AWDL listener only after the
     // station associates, which is what lets the firmware run both (docs/BE200.md).
     static readonly AdapterCapabilities Be201Caps = new(true, false, false, false, 0x2000);
@@ -822,18 +819,18 @@ public static class CardCatalog
         Check(be is { Active: true, Chip: ChipKind.Iwx, VendorName: "Intel", RadioFamily: "be200" }, "8086:272B active profile");
         if (be is not null)
         {
-            Check(!be.Capabilities.SupportsConcurrentWifi && be.Capabilities.StationOn24GHz &&
-                  !be.Capabilities.SupportsFastSend && !be.Capabilities.SupportsAggregate &&
+            Check(be.Capabilities.SupportsConcurrentWifi && be.Capabilities.StationOn24GHz &&
+                  be.Capabilities.SupportsFastSend && !be.Capabilities.SupportsAggregate &&
                   !be.Capabilities.SupportsKernelDriver && be.Capabilities.MinBarBytes == 0x2000,
                   "8086:272B capabilities");
-            Check(EffectiveMode(NetMode.Concurrent, be.Capabilities) == NetMode.OnDemand, "8086:272B runs Concurrent on demand (#153)");
+            Check(EffectiveMode(NetMode.Concurrent, be.Capabilities) == NetMode.Concurrent, "8086:272B runs Concurrent");
             Check(EffectiveMode(NetMode.OnDemand, be.Capabilities) == NetMode.OnDemand, "8086:272B OnDemand changed");
             Check(SameLaunch(BuildRadioLaunch(be, 6, false, "", null, true, false),
-                             "nekodrop-radio.exe", "6", "--width", "20", "--family", "be200"),
+                             "nekodrop-radio.exe", "6", "--width", "20", "--tx-window", "64", "--bz-block-ack", "--family", "be200"),
                   "8086:272B on-demand launch args");
             Check(SameLaunch(BuildRadioLaunch(be, 149, false, "JP", @"C:\run\sta.conf", true, false),
                              "nekodrop-radio.exe", "149", "--width", "80", "--country", "JP",
-                             "--sta-config", @"C:\run\sta.conf", "--family", "be200"),
+                             "--sta-config", @"C:\run\sta.conf", "--tx-window", "64", "--bz-block-ack", "--family", "be200"),
                   "8086:272B concurrent launch args");
         }
         var mbe = ManualProfile(be200, "be200");
@@ -842,15 +839,15 @@ public static class CardCatalog
         {
             Check(mbe.Active && mbe.Chip == ChipKind.Iwx && mbe.RadioFamily == "be200",
                   $"manual be200 profile {mbe.HardwareId} {mbe.Chip} {mbe.RadioFamily}");
-            Check(!mbe.Capabilities.SupportsConcurrentWifi && mbe.Capabilities.StationOn24GHz &&
-                  !mbe.Capabilities.SupportsFastSend && !mbe.Capabilities.SupportsAggregate &&
+            Check(mbe.Capabilities.SupportsConcurrentWifi && mbe.Capabilities.StationOn24GHz &&
+                  mbe.Capabilities.SupportsFastSend && !mbe.Capabilities.SupportsAggregate &&
                   !mbe.Capabilities.SupportsKernelDriver && mbe.Capabilities.MinBarBytes == 0x2000,
                   "manual be200 capabilities");
-            Check(EffectiveMode(NetMode.Concurrent, mbe.Capabilities) == NetMode.OnDemand, "be200 runs Concurrent on demand (#153)");
+            Check(EffectiveMode(NetMode.Concurrent, mbe.Capabilities) == NetMode.Concurrent, "be200 runs Concurrent");
             Check(SameLaunch(BuildRadioLaunch(mbe, 149, false, "JP", @"C:\run\sta.conf", true, true, true, true),
                              "nekodrop-radio.exe", "149", "--width", "80", "--country", "JP",
-                             "--sta-config", @"C:\run\sta.conf",
-                             "--bt-coex", "1", "--family", "be200"),
+                             "--sta-config", @"C:\run\sta.conf", "--tx-window", "64",
+                             "--fast-unlock", "--coex-plan", "--bt-coex", "1", "--bz-block-ack", "--family", "be200"),
                   "manual be200 launch args");
         }
 

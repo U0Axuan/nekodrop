@@ -158,6 +158,10 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
     if (fm) {
       c.firmware = "iwlwifi-gl-c0-fm-c0-100.ucode";
       c.name = "Intel(R) Wi-Fi 7 BE200 320MHz";
+      /* Same FM radio + MLD API 100 firmware lineage as BE201: defer the AWDL
+       * listener until after the Wi-Fi station associates so LINK_CONFIG does
+       * not hit LMAC ADVANCED_SYSASSERT in Concurrent mode. */
+      c.late_listener = true;
     } else {
       c.why = "unknown radio type " + std::to_string(rf) + " on a Gl MAC"; return c;
     }
