@@ -138,7 +138,7 @@ int main(int argc, char **argv) {
       {0x7AF0, 0x370, 0x0010d000, "iwlwifi-so-a0-gf-a0-68.ucode", true, false, true, false},    /* AX211 */
       {0x7AF0, 0x430, 0x0010a100, "iwlwifi-so-a0-hr-b0-68.ucode", true, false, true, false},
       {0x51F0, 0x370, 0x1010d000, "iwlwifi-so-a0-gf4-a0-68.ucode", true, false, true, false},   /* AX411 */
-      {0x272B, 0x470, 0x00112000, "iwlwifi-gl-c0-fm-c0-100.ucode", true, true, false, false},   /* BE200: discrete Gl/Fm */
+      {0x272B, 0x470, 0x00112000, "iwlwifi-gl-c0-fm-c0-100.ucode", true, true, false, true},    /* BE200: discrete Gl/Fm, late listener */
       {0x272B, 0x470, 0x0010d000, nullptr, true, true, false, false},                           /* Gl with non-FM radio */
       {0x7740, 0x460, 0x0010a000, "iwlwifi-bz-b0-hr-b0-100.ucode", true, true, true, false},     /* AX203 on Arrow Lake */
       {0x7740, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Arrow Lake (#30) */
@@ -166,19 +166,19 @@ int main(int argc, char **argv) {
     if (!ok) failures++;
   }
   {
-    /* Only the BE201 FM card defers its listener; the Bz cards that share the
-     * MLD code (BE200, AX203) and the Qu/So families must not. */
+    /* Both FM-radio Wi-Fi 7 cards (BE200, BE201) defer their listener; AX203
+     * and the Qu/So families must not. */
     const CardInfo late_card = cards::select(0xA840, 0x460, 0x00112000);
     const CardInfo be200_card = cards::select(0x272B, 0x470, 0x00112000);
     const CardInfo ax203_card = cards::select(0x7740, 0x460, 0x0010a000);
     const CardInfo qu_card = cards::select(0x43F0, 0x354, 0x0010a100);
     const CardInfo so_card = cards::select(0x7AF0, 0x370, 0x0010d000);
-    if (!late_card.late_listener || be200_card.late_listener || ax203_card.late_listener ||
+    if (!late_card.late_listener || !be200_card.late_listener || ax203_card.late_listener ||
         qu_card.late_listener || so_card.late_listener) {
-      std::printf("FAIL late_listener is BE201/FM only\n");
+      std::printf("FAIL late_listener is BE200/BE201 FM only\n");
       failures++;
     } else {
-      std::printf("ok   late_listener is BE201/FM only\n");
+      std::printf("ok   late_listener is BE200/BE201 FM only\n");
     }
 
     using iwx_listener::State;
@@ -201,7 +201,7 @@ int main(int argc, char **argv) {
       ok &= iwx_listener::suspend_action(late, d.station_beside, d.spent, d.listener) == d.suspend &&
             iwx_listener::may_create(late, d.station_beside, d.spent) == d.allowed;
     }
-    for (const bool late : {be200_card.late_listener, ax203_card.late_listener,
+    for (const bool late : {ax203_card.late_listener,
                             qu_card.late_listener, so_card.late_listener}) {
       for (const State listener : {State::Absent, State::PhyOnly, State::Up})
         ok &= iwx_listener::suspend_action(late, true, true, listener) == SuspendAction::Proceed;

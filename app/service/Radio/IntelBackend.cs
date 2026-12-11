@@ -27,6 +27,7 @@ public sealed class IntelBackend : IVendorBackend
         if (s.CoexPlan && !s.Kernel && supported.HasFlag(RadioOptions.CoexPlan)) args.Add("--coex-plan");
         if (s.BtCoexBalanced && !s.Kernel) args.AddRange(["--bt-coex", "1"]);
         if (s.HighThroughput && !s.Kernel && supported.HasFlag(RadioOptions.HighThroughput)) args.Add("--he80");
+        if (!s.Kernel && s.Profile.DeviceId == "272B") args.Add("--bz-block-ack");
         if (!s.Kernel) args.AddRange(chip.ChipArgs(s));
         return args;
     }
