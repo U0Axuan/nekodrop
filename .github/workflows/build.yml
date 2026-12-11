@@ -18,6 +18,18 @@ on:
       - 'scripts/build-radio-rtw89.ps1'
       - 'scripts/fetch-deps.ps1'
       - 'scripts/toolchain.ps1'
+      - 'installer/install.ps1'
+      - 'installer/uninstall.ps1'
+      - 'installer/report.ps1'
+      - 'installer/nekodrop.iss'
+      - 'app/client/App.cs'
+      - 'app/client/App.Engine.cs'
+      - 'app/client/Settings.cs'
+      - 'app/client/SettingsWindow.xaml'
+      - 'app/client/SettingsWindow.xaml.cs'
+      - 'app/client/ProtocolCatalog.cs'
+      - 'docs/HARDWARE.md'
+      - 'docs/QUICK-SHARE.md'
   workflow_call:
     outputs:
       signed:
@@ -39,7 +51,6 @@ jobs:
         shell: pwsh
         run: .\scripts\build-radio-rtw89.ps1
   installer:
-    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     outputs:
       signed: ${{ steps.signed.outputs.signed }}
