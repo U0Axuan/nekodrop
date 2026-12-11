@@ -8,6 +8,15 @@ static class ModeTransitionSelfTest
         var failures = new List<string>();
         void Check(bool ok, string why) { if (!ok) failures.Add("mode transition: " + why); }
 
+        Check(!Supervisor.WakeCanStart(retry: false, retryHold: false, stopping: false, recovering: true, backoff: false),
+              "radio failure: a passive wake does not restart an active watchdog recovery");
+        Check(!Supervisor.WakeCanStart(retry: true, retryHold: true, stopping: true, recovering: false, backoff: false),
+              "radio failure: even Retry waits for a normal driver hand-back to finish");
+        Check(Supervisor.WakeCanStart(retry: true, retryHold: true, stopping: false, recovering: false, backoff: true),
+              "radio failure: an explicit Retry can start the radio after hand-back");
+        Check(Supervisor.WakeCanStart(retry: false, retryHold: false, stopping: false, recovering: false, backoff: false),
+              "radio failure: healthy idle wake is unchanged");
+
         // #286: TX status stopped (760606 submitted, 760411 done) and nothing moved for a minute.
         var stall = new TxStallDetector();
         var t0 = new DateTime(2026, 12, 5, 18, 56, 40, DateTimeKind.Utc);
