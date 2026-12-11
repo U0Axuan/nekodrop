@@ -29,7 +29,7 @@ on:
       - 'app/client/SettingsWindow.xaml.cs'
       - 'app/client/ProtocolCatalog.cs'
       - 'docs/HARDWARE.md'
-      - 'docs/QUICK-SHARE.md'
+      - 'docs/XIAOMI-SHARE-3165.md'
   workflow_call:
     outputs:
       signed:
