@@ -14,7 +14,7 @@ When no AirDrop-supported card is present and an AC 3165 is detected, install.ps
 - Sets the AirDrop service mode to Off, while keeping the service available to the client.
 - Enables the existing Quick Share module on first launch.
 - Adds inbound TCP 53318 and UDP 5353 firewall rules limited to LocalSubnet.
-- Hides the AirDrop Wi-Fi rollback shortcut and preserves any pre-existing TAP adapter on uninstall.
+- Preserves any pre-existing TAP adapter on uninstall; the AirDrop rollback tool does not take over the AC 3165.
 
 If a supported AirDrop card is also present, the normal installation path takes precedence. The AC 3165 is never treated as an AirDrop-supported card.
 
