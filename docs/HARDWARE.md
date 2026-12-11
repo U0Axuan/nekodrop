@@ -1,9 +1,10 @@
 # Wi-Fi card support by chipset
 
-nekodrop drives the Wi-Fi chip itself from user mode, so every chip family
-needs its own backend. See [Supported cards](CARDS.md#supported-hardware) for
-the current card list. This page describes chipset support and what is needed
-to add a card.
+For AirDrop, nekodrop drives the Wi-Fi chip itself from user mode, so every
+chip family needs its own radio backend. Google Quick Share is different: it
+uses Windows' normal Wi-Fi and Bluetooth drivers and does not need AWDL radio
+takeover. See [Supported cards](CARDS.md#supported-hardware) for the AirDrop
+card list; this page describes chipset support and what is needed to add a card.
 
 ## Which card do I have?
 
@@ -29,6 +30,7 @@ a card or administrator rights.
 | Cards | PCI IDs | Feasibility | What is missing |
 |---|---|---|---|
 | Intel QnJ, SnJ, Ma `2729` | `8086:2720` `2726` `2729` | depends on upstream | `iwxradio/src/cards.h` knows them, but ForbiddenItlwm ships no firmware for them (QuQnj API 48, SoSnj and Ma API 63). `8086:7E40` (Ma + GF, "AX211") runs experimentally on linux-firmware `ma-b0-gf-a0-89`: AX210 transport with the MLD command set. |
+| **Intel Dual Band Wireless-AC 3165** | `8086:3165` | **Quick Share-only** | Not an AirDrop/AWDL radio. The installer leaves the Windows Wi-Fi and Bluetooth drivers in control and enables the existing Google Quick Share bridge over the normal LAN. See [Quick Share on AC 3165](QUICK-SHARE.md). |
 | Intel Wi-Fi 7: BE200 (discrete), BE201 (CNVi) | `8086:272B` `A840` | **built-in, experimental** | The Bz/MLD radio path shared with the AX203; firmware from linux-firmware (fetch-deps). BE201 runs Concurrent as an experiment (docs/BE200.md lists what is open) and the BE200 stays on demand; AirDrop is verified both ways on one PC (Lunar Lake laptop). |
 | Intel Wi-Fi 7: BE211, Panther Lake CNVi | `8086:A840` (WH radio) `E440` … | not supported | BE211 shares `A840` with the BE201 but needs other firmware; ForbiddenItlwm has no Wi-Fi 7 driver. |
 | **Intel Wi-Fi 6 AX203 on Arrow Lake** (Bz/MLD) | `8086:7740` | **built-in, tested** | Its Bz-hr firmware comes from linux-firmware (fetch-deps); the MLD radio path is shared with the BE200. |
