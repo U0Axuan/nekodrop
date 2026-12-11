@@ -101,7 +101,7 @@ Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdi
 Name: "{autoprograms}\nekodrop\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"
 Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"; Tasks: desktop
 ; One-click rollback: gives the Wi-Fi card back to Intel's driver (restore.ps1).
-Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0; Check: not QuickShareOnlyInstall
+Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
 Name: "{autoprograms}\nekodrop\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
 
