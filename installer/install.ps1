@@ -371,9 +371,11 @@ function Resolve-NekoModules([string]$Spec) {
 # The AC 3165 LAN-only path must include the Xiaomi module without removing
 # modules the user already had selected.
 function Get-LanShareModules([string]$Spec) {
-  $selected = @(Resolve-NekoModules $Spec).Chosen
+  $resolved = Resolve-NekoModules $Spec
+  $selected = @($resolved.Chosen)
   if ($selected -notcontains 'xiaomi') { $selected += 'xiaomi' }
-  return @(Resolve-NekoModules ($selected -join ',')).Chosen
+  $resolved = Resolve-NekoModules ($selected -join ',')
+  return @($resolved.Chosen)
 }
 
 if ($SelfTest) {
@@ -654,8 +656,8 @@ if ($SelfTest) {
   if (($mods.Chosen -join ',') -ne 'radar') { $fail += "modules empty: $($mods.Chosen -join ',')" }
   $mods = Resolve-NekoModules 'grid, HuaweiShare,bogus'
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
-  if ((Get-LanShareModules '' -join ',') -ne 'xiaomi,radar') { $fail += 'LAN-only install does not include Xiaomi Share' }
-  if ((Get-LanShareModules 'quickshare,radar' -join ',') -ne 'quickshare,xiaomi,radar') { $fail += 'LAN-only install did not preserve selected modules' }
+  if (((Get-LanShareModules '') -join ',') -ne 'xiaomi,radar') { $fail += 'LAN-only install does not include Xiaomi Share' }
+  if (((Get-LanShareModules 'quickshare,radar') -join ',') -ne 'quickshare,xiaomi,radar') { $fail += 'LAN-only install did not preserve selected modules' }
   # -Modules auto: an update never takes away what an install had.
   $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
   New-Item -ItemType Directory -Force $autoDir | Out-Null
