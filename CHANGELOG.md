@@ -6,9 +6,13 @@
 
 ---
 
-## Unreleased / 未发布
+## v2.9.7 (Preview / 预览版)
 
-- **LocalSend 自动接收与中继**：LocalSend 发送请求需手动确认，除非启用全局「所有人」自动接收。设备显示名称无法授权自动接收，LocalSend 设备仍可作为中继目标。 / **LocalSend automatic acceptance and relay**: LocalSend requests require confirmation unless global automatic acceptance for everyone is enabled. Display names can no longer authorize automatic acceptance. LocalSend devices can still be relay destinations, but cannot trigger automatic relay as sources.
+- **Apple ID 验证后遇到 503，继续完成这次登录**（[#421](https://github.com/zheznanohana/nekodrop/issues/421)）。按 Apple 返回的等待时间重试，不再因为这类故障切换登录配置重新跑验证。 / After Apple ID verification, retry temporary server errors within the same sign-in flow.
+- **发图片时，AirDrop 随请求带上缩略图**（[#436](https://github.com/zheznanohana/nekodrop/pull/436)）。iPhone 和 Mac 可以在接收提示中显示预览。 / AirDrop sends a thumbnail with outgoing images so the receiving device can show a preview.
+- **LocalSend 来件默认手动确认**（[#415](https://github.com/zheznanohana/nekodrop/pull/415)）。开启全局「所有人」后可自动接收；LocalSend 设备仍可作为中继目标。 / LocalSend offers require confirmation unless global auto-accept is set to Everyone. LocalSend peers remain available as relay destinations.
+- **无线启动失败时，后台重复唤醒不再打断服务的重试**（[#312](https://github.com/zheznanohana/nekodrop/pull/312)）。这一版也更新了服务通信、MediaTek radio 的退出处理和 Quick Share 蓝牙连接（[#423](https://github.com/zheznanohana/nekodrop/pull/423)）。 / Background wake requests no longer interrupt an active radio recovery. This build also updates service messaging, MediaTek radio shutdown, and Quick Share Bluetooth handling.
+- **MT7922 / RZ616 升为 Diamond（钻石）**。已验证 5 GHz 并发；AirDrop 实测发送 47.8 MB/s、接收稳定 41.5 MB/s（[#387](https://github.com/zheznanohana/nekodrop/pull/387)）。 / MT7922 / RZ616 moves to Diamond, with verified 5 GHz Concurrent support and measured two-way AirDrop.
 
 ## v2.9.6 (Preview / 预览版)
 
