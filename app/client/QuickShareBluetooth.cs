@@ -65,6 +65,7 @@ internal sealed class QuickShareBluetooth : IDisposable
     ulong _localBtAddr;
     bool _extAdvSupported;
     bool _enabled, _discoverable = true, _looking, _radioYield, _disposed;
+    bool? _loggedExtAdvSupported;
     int _advVersion, _publishedVersion = -1;
     string? _radioError;
 
@@ -234,11 +235,18 @@ internal sealed class QuickShareBluetooth : IDisposable
             return;
         }
         bool extAdvSupported = adapter.IsExtendedAdvertisingSupported;
+        bool logExtAdvSupport;
         lock (_lock)
         {
             _localBtAddr = adapter.BluetoothAddress;
             _extAdvSupported = extAdvSupported;
+            logExtAdvSupport = _loggedExtAdvSupported != extAdvSupported;
+            _loggedExtAdvSupported = extAdvSupported;
         }
+        if (logExtAdvSupport)
+            _log(extAdvSupported
+                ? "Quick Share BLE extended advertising supported"
+                : "Quick Share BLE extended advertising unavailable; using legacy GATT advertising");
 
         if (wantScan)
         {
