@@ -133,10 +133,24 @@ public partial class SettingsWindow : Window
         (TrayGlyph.Chosen(s.TrayIcon) ? TrayMono : TrayColour).IsChecked = true;
         _trusted = [.. s.AlwaysAccept];
         ShowTrusted();
-        var mode = A.QuickModes.Requested ?? (string?)A.Service.Last?["mode"] ?? "concurrent";
+        var mode = App.QuickShareOnly ? "off" : A.QuickModes.Requested ?? (string?)A.Service.Last?["mode"] ?? "concurrent";
         ModeConcurrent.IsChecked = mode == "concurrent";
         ModeOnDemand.IsChecked = mode == "ondemand";
         ModeOff.IsChecked = mode == "off";
+        if (App.QuickShareOnly)
+        {
+            ModeConcurrent.IsEnabled = false;
+            ModeOnDemand.IsEnabled = false;
+            ModeOff.IsEnabled = false;
+            QuickShareOnlyNote.Visibility = Visibility.Visible;
+            QuickShareOnlyNote.Text = L.Code is "zh" or "zh-Hant"
+                ? "当前安装仅启用 Google Quick Share。Windows 原生 Wi-Fi 和蓝牙驱动保持不变；此网卡不支持 AirDrop 无线电接管。"
+                : "This installation uses Google Quick Share only. Windows keeps its native Wi-Fi and Bluetooth drivers; AirDrop radio takeover is unavailable.";
+            TabAppleId.Visibility = Visibility.Collapsed;
+            TabHardware.Visibility = Visibility.Collapsed;
+            KeepMacBox.IsEnabled = false;
+            QuickReleaseBox.IsEnabled = false;
+        }
         foreach (var option in new[] { ModeConcurrent, ModeOnDemand, ModeOff })
         {
             option.Checked += ModeEdited;
