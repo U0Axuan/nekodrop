@@ -7,6 +7,16 @@
 name: build
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+      - 'app/client/**'
+      - 'installer/**'
+      - 'scripts/build-installer.ps1'
+      - 'scripts/fetch-deps.ps1'
+      - 'scripts/package-driver.ps1'
+      - 'scripts/driver-settings.ps1'
+      - 'scripts/toolchain.ps1'
   pull_request:
     paths:
       - '.github/workflows/build.yml'
