@@ -130,7 +130,7 @@ public sealed partial class App
     /// </summary>
     async void EngineWatchdog()
     {
-        if (_engineBusy || _checkingEngine || _quitting || !Settings.Discoverable || (string?)Service.Last?["radio"] != "on") return;
+        if (App.QuickShareOnly || _engineBusy || _checkingEngine || _quitting || !Settings.Discoverable || (string?)Service.Last?["radio"] != "on") return;
         var revision = _engineRevision;
         _checkingEngine = true;
         int now;
