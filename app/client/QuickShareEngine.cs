@@ -311,7 +311,8 @@ public sealed class QuickShareEngine : IBridgeEngine
         lock (_gate)
         {
             if (_disposed) return;
-            _discoverable = settings.Discoverable;
+            // In Quick Share-only mode, the AirDrop receive toggle must not hide this PC from Android.
+            _discoverable = App.QuickShareOnly ? settings.QuickShareOn : settings.Discoverable;
             _bt?.SetDiscoverable(_discoverable);
             WorkerSettings? requested = settings.QuickShareOn ? new(settings.DeviceName, settings.SaveFolder) : null;
             if (_requested != requested)
