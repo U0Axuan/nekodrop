@@ -59,6 +59,8 @@ $WifiChips = @{
   '8086:2720' = @('intel-fw', 'Intel QnJ')
   '8086:2726' = @('intel-fw', 'Intel SnJ')
   '8086:2729' = @('intel-fw', 'Intel Ma (Meteor Lake CNVi)')
+  # Intel AC 3165 cannot run nekodrop's AWDL radio, but Windows' own Wi-Fi driver can carry Quick Share.
+  '8086:3165' = @('quickshare-only', 'Intel Dual Band Wireless-AC 3165')
   # Intel Wi-Fi 7 (Linux iwlwifi's Bz/Gl/Sc device IDs): BE200 and the
   # BE201-class FM radio are experimental (Concurrent and on-demand).
   '8086:272B' = @('intel-be-exp', 'Intel BE200 (Wi-Fi 7)')
@@ -116,6 +118,7 @@ $WifiChips = @{
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
   'supported'     = @('supported by nekodrop', '')
+  'quickshare-only' = @('not supported for AirDrop; Quick Share-only mode is available', 'Keep the Windows Wi-Fi and Bluetooth drivers. Google Quick Share uses the normal LAN; nekodrop must not take over this card.')
   'supported-mtk' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7925' = @('supported by nekodrop (5 GHz Wi-Fi beside AirDrop, or on-demand; built-in MediaTek MT7925 backend)', 'Joins 5 GHz Wi-Fi beside AirDrop, or runs on demand while Windows keeps Wi-Fi.')
   'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
@@ -200,6 +203,12 @@ function Format-CnviWifi7Message($dev) {
 function Test-SupportedWifiCard($dev) {
   return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-UnportedCnviRadio $dev) -and
           -not (Test-UnportedBe211 $dev.InstanceId $dev.FriendlyName))
+}
+
+# AC 3165 is deliberately not an AirDrop/AWDL card. It is eligible only for the
+# existing Quick Share bridge, which uses Windows' normal Wi-Fi and Bluetooth.
+function Test-QuickShareOnlyWifiCard($dev) {
+  return ($null -ne $dev -and "$($dev.InstanceId)" -match '^PCI\\VEN_8086&DEV_3165(?=&|\\|$)')
 }
 $Be211UnsupportedMessage = 'This PC has an Intel BE211 (PCI\VEN_8086&DEV_A840). It uses a WH radio and different firmware from the BE201; nekodrop does not support it.'
 $NoSupportedCard = 'This PC has no Wi-Fi card nekodrop supports (Intel AX201, AX200, AX203, AX210, AX211, AX411, 9560 on Qu, BE200/BE201 (experimental), Realtek RTL8852BE/RTL8852CE/RTL8922AE, or MediaTek MT7902/MT7921/MT7922/MT7925/MT7927 (experimental)); nekodrop cannot run here.'
@@ -491,6 +500,14 @@ if ($SelfTest) {
   if ($Be211UnsupportedMessage -notmatch 'BE211.*DEV_A840.*WH radio.*different firmware') { $fail += 'A840 BE211 refusal message incomplete' }
   $badA840 = Dev 'PCI\VEN_8086&DEV_A8401&SUBSYS_00E48086' 'Intel(R) Wi-Fi 7 BE211 320MHz'
   if ((Test-SupportedWifiCard $badA840) -or (Test-UnportedBe211 $badA840.InstanceId $badA840.FriendlyName) -or (Test-KnownWifiId $badA840.InstanceId)) { $fail += '5-digit DEV_A8401 matched as A840' }
+  $ac3165 = Dev 'PCI\VEN_8086&DEV_3165&SUBSYS_40108086&REV_79\3&11583659&0&A3' 'Intel(R) Dual Band Wireless-AC 3165'
+  if (-not (Test-QuickShareOnlyWifiCard $ac3165) -or (Test-SupportedWifiCard $ac3165) -or
+      -not (Test-KnownWifiId $ac3165.InstanceId) -or (Classify-WifiCard $ac3165.InstanceId $ac3165.FriendlyName).Kind -ne 'quickshare-only') {
+    $fail += 'Intel AC 3165 must be known for Quick Share-only, never supported for AirDrop'
+  }
+  if (Test-QuickShareOnlyWifiCard (Dev 'PCI\VEN_8086&DEV_31650&SUBSYS_40108086' 'Intel AC 3165')) {
+    $fail += '5-digit DEV_31650 matched as AC 3165'
+  }
   # The Arrow Lake CNVi slot by the radio Intel's driver names (#30).
   $wifi7On7740 = Dev 'PCI\VEN_8086&DEV_7740&SUBSYS_00E48086&REV_00\3&1' 'Intel(R) Wi-Fi 7 BE201 320MHz'
   if (-not (Test-UnportedCnviRadio $wifi7On7740) -or (Test-SupportedWifiCard $wifi7On7740)) { $fail += '7740 BE201 not refused' }
@@ -609,7 +626,7 @@ if ($SelfTest) {
     if ((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: unreadable modules.json lost parts' }
   } finally { Remove-Item -LiteralPath $autoDir -Recurse -Force -ErrorAction SilentlyContinue }
   if ($fail) { $fail | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
-  Write-Host 'install.ps1 self-test: card check, wireless selection, refusal message and card tables passed'
+  Write-Host 'install.ps1 self-test: card check, Quick Share-only detection, wireless selection, refusal message and card tables passed'
   exit 0
 }
 
@@ -661,21 +678,29 @@ function Step($what, [scriptblock]$do) {
   if (-not $DryRun) { & $do }
 }
 
+$quickShareOnly = $false
+$wasQuickShareOnly = Test-Path -LiteralPath (Join-Path $Target 'quickshare-only')
 $pnpAll = @(Get-PnpDevice -PresentOnly)
 if (-not ($pnpAll | Where-Object { Test-SupportedWifiCard $_ })) {
-  $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
-  if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
-  if ($pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName }) { throw $Be211UnsupportedMessage }
-  # Naming the cards is a courtesy: if reading the adapters or formatting
-  # fails, the refusal is still made, with the earlier one-line message.
-  $refusal = $null
-  try {
-    $adapters = @()
-    try { $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop) } catch { }
-    $refusal = Format-UnsupportedCardMessage (Select-WirelessDevices $pnpAll $adapters)
-  } catch { }
-  if (-not $refusal) { $refusal = $NoSupportedCard }
-  throw $refusal
+  $quickShareCard = $pnpAll | Where-Object { Test-QuickShareOnlyWifiCard $_ } | Select-Object -First 1
+  if ($quickShareCard) {
+    $quickShareOnly = $true
+    '  Intel AC 3165 detected: installing Quick Share-only mode; Windows keeps control of Wi-Fi and Bluetooth.'
+  } else {
+    $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
+    if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
+    if ($pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName }) { throw $Be211UnsupportedMessage }
+    # Naming the cards is a courtesy: if reading the adapters or formatting
+    # fails, the refusal is still made, with the earlier one-line message.
+    $refusal = $null
+    try {
+      $adapters = @()
+      try { $adapters = @(Get-NetAdapter -IncludeHidden -ErrorAction Stop) } catch { }
+      $refusal = Format-UnsupportedCardMessage (Select-WirelessDevices $pnpAll $adapters)
+    } catch { }
+    if (-not $refusal) { $refusal = $NoSupportedCard }
+    throw $refusal
+  }
 }
 
 'Files'
@@ -716,6 +741,11 @@ if ("$Modules".Trim() -eq 'auto') {
   $auto = Get-AutoModules $Target
   $Modules = $auto.Spec
   "  modules: $($auto.Why)"
+}
+if ($quickShareOnly) {
+  $selected = @(Resolve-NekoModules $Modules).Chosen
+  if ($selected -notcontains 'quickshare') { $selected += 'quickshare' }
+  $Modules = $selected -join ','
 }
 $moduleSet = Resolve-NekoModules $Modules
 "  modules: $(if ($moduleSet.Chosen) { $moduleSet.Chosen -join ', ' } else { '(none)' })"
@@ -774,6 +804,11 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   # Record which modules are on for the client (Modules.cs) and the plugin store.
   $modulesJson = [ordered]@{ modules = @($moduleSet.Chosen) } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText((Join-Path $Target 'modules.json'), $modulesJson, (New-Object Text.UTF8Encoding $false))
+  if ($quickShareOnly) {
+    [IO.File]::WriteAllText((Join-Path $Target 'quickshare-only'), 'Intel AC 3165: Windows Wi-Fi + Bluetooth; Google Quick Share only.' + [Environment]::NewLine, (New-Object Text.UTF8Encoding $false))
+  } else {
+    Remove-Item -LiteralPath (Join-Path $Target 'quickshare-only') -Force -ErrorAction SilentlyContinue
+  }
   # shell\ in the stage holds signtool.exe and its side-by-side SDK DLLs (~5.6 MB)
   # used only while installing below; the client only needs nekodrop-shell.msix.
   $srcMsix = Join-Path $Source 'shell\nekodrop-shell.msix'
@@ -829,6 +864,10 @@ public static extern bool MoveFileEx(string from, string to, int flags);
   }
 }
 
+if ($quickShareOnly) {
+  'Driver'
+  '  skipped: the AC 3165 stays bound to the Windows vendor driver; no AWDL/register-proxy driver or certificate is installed.'
+} else {
 'Driver'
 $driver = Join-Path $Target 'driver'
 # signtool.exe with its output captured. Under $ErrorActionPreference = 'Stop',
@@ -924,10 +963,16 @@ Step 'add it to the driver store (binds nothing)' {
   if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the driver ($LASTEXITCODE)" }
 }
 
+}
+
 'Network'
-Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
-  try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
-  catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+if ($quickShareOnly) {
+  '  TAP adapter skipped: Quick Share uses the existing Windows network interface.'
+} else {
+  Step "nekodrop's own TAP adapter (DHCP) for Wi-Fi beside AirDrop" {
+    try { & "$Source\setup-tap.ps1" -TapSetup "$Source\tap-windows.exe" | Out-Host }
+    catch { "    TAP adapter not ready ($($_.Exception.Message)); concurrent mode will fall back to on-demand" }
+  }
 }
 Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Huawei and Xiaomi Share (local subnet)' {
   Get-NetFirewallRule -Group $FirewallGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule
@@ -944,6 +989,11 @@ Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Hua
       "    removed $($blocked.Count) conflicting Windows Firewall block rule(s) for nekodrop"
     }
   } catch { }
+  if ($quickShareOnly) {
+    $lan = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'LocalSubnet' }
+    New-NetFirewallRule @lan -DisplayName 'nekodrop Quick Share' -Protocol TCP -LocalPort 53318 | Out-Null
+    New-NetFirewallRule @lan -DisplayName 'nekodrop Quick Share discovery' -Protocol UDP -LocalPort 5353 | Out-Null
+  } else {
   $common = @{ Group = $FirewallGroup; Direction = 'Inbound'; Action = 'Allow'; Profile = 'Any'; RemoteAddress = 'fe80::/64' }
   # Three separated ranges so a 100-port Hyper-V/WinNAT excluded block (#30) cannot cover all of them.
   New-NetFirewallRule @common -DisplayName 'nekodrop AirDrop receiver' -Protocol TCP -LocalPort '8771-8779', '18771-18779', '28771-28779' | Out-Null
@@ -966,6 +1016,49 @@ Step 'firewall: AirDrop (link-local), Android Share, LocalSend, Quick Share, Hua
   New-NetFirewallRule @lan -DisplayName 'nekodrop Huawei Share discovery' -Protocol UDP -LocalPort 5684 | Out-Null
   # Xiaomi Share / ShareMe (experimental, opt-in): QR-paired TCP control and file host.
   New-NetFirewallRule @lan -DisplayName 'nekodrop Xiaomi Share' -Protocol TCP -LocalPort '38181-38200' | Out-Null
+  }
+}
+
+
+if ($quickShareOnly) {
+  Step 'keep the AirDrop radio off and preserve the previous mode for a later supported-card install' {
+    $configPath = Join-Path $LogDir 'service.json'
+    $backupPath = Join-Path $LogDir 'quickshare-only.previous-mode'
+    if (Test-Path -LiteralPath $configPath) {
+      $serviceConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+      if ($null -eq $serviceConfig) { $serviceConfig = [pscustomobject]@{} }
+      $previousMode = [string]$serviceConfig.Mode
+    } else {
+      $serviceConfig = [pscustomobject]@{}
+      $previousMode = 'Concurrent'
+    }
+    if ($previousMode -notin @('Concurrent', 'OnDemand', 'Off')) { $previousMode = 'Concurrent' }
+    if (-not (Test-Path -LiteralPath $backupPath)) {
+      [IO.File]::WriteAllText($backupPath, $previousMode, (New-Object Text.UTF8Encoding $false))
+    }
+    $serviceConfig | Add-Member -MemberType NoteProperty -Name Mode -Value 'Off' -Force
+    $tmp = $configPath + '.tmp'
+    [IO.File]::WriteAllText($tmp, ($serviceConfig | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $configPath -Force
+  }
+} elseif ($wasQuickShareOnly) {
+  Step 'restore the AirDrop mode saved before Quick Share-only installation' {
+    $configPath = Join-Path $LogDir 'service.json'
+    $backupPath = Join-Path $LogDir 'quickshare-only.previous-mode'
+    if (Test-Path -LiteralPath $backupPath) {
+      $previousMode = (Get-Content -LiteralPath $backupPath -Raw).Trim()
+      if ($previousMode -notin @('Concurrent', 'OnDemand', 'Off')) { throw "invalid saved AirDrop mode: $previousMode" }
+      $serviceConfig = if (Test-Path -LiteralPath $configPath) {
+        Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+      } else { [pscustomobject]@{} }
+      if ($null -eq $serviceConfig) { $serviceConfig = [pscustomobject]@{} }
+      $serviceConfig | Add-Member -MemberType NoteProperty -Name Mode -Value $previousMode -Force
+      $tmp = $configPath + '.tmp'
+      [IO.File]::WriteAllText($tmp, ($serviceConfig | ConvertTo-Json -Depth 30), (New-Object Text.UTF8Encoding $false))
+      Move-Item -LiteralPath $tmp -Destination $configPath -Force
+      Remove-Item -LiteralPath $backupPath -Force
+    }
+  }
 }
 
 'Service'
