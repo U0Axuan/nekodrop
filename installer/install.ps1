@@ -49,7 +49,7 @@ if ($PSVersionTable.PSEdition -eq 'Desktop') {
 #
 # The supported IDs are iwxradio/src/cards.h's kDeviceIds, the register
 # proxy's INF, report.ps1's, restore.ps1's and install.ps1's check: keep them in step.
-$SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '2723', '2725', '7A70', '7AF0', '51F0', '51F1', '54F0', '7F70', '7740', 'A840', '7E40')
+$SupportedIntelIds = @('43F0', 'A0F0', '02F0', '06F0', '34F0', '3DF0', '4DF0', '2723', '2725', '7A70', '7AF0', '51F0', '51F1', '54F0', '7F70', '7740', 'A840', '7E40', 'E440')
 # Known Wi-Fi chips, 'vendor:device' -> kind, name. Used to name the chip and to
 # find a card that has no driver (it is then no network adapter). Never used to
 # call a device wireless by its vendor alone: Intel and Realtek make Ethernet
@@ -63,7 +63,7 @@ $WifiChips = @{
   # BE201-class FM radio are experimental (Concurrent and on-demand).
   '8086:272B' = @('intel-be-exp', 'Intel BE200 (Wi-Fi 7)')
   '8086:A840' = @('intel-be-exp', 'Intel BE201 (Wi-Fi 7, CNVi)')
-  '8086:E440' = @('intel-be', 'Intel Wi-Fi 7 (CNVi)')
+  '8086:E440' = @('supported', 'Intel AX211 (Panther Lake GF)')
   '8086:E340' = @('intel-be', 'Intel Wi-Fi 7 (CNVi)')
   '8086:D340' = @('intel-be', 'Intel Wi-Fi 7 (CNVi)')
   # Realtek (Linux rtw88/rtw89 device IDs). RTL8852BE/RTL8852CE are natively
@@ -138,6 +138,9 @@ $WifiVendors = @{ '8086' = 'Intel'; '10EC' = 'Realtek'; '14C3' = 'MediaTek'; '17
 
 # A840 covers both the ported FM radio and the unported BE211 WH radio.
 function Test-UnportedBe211([string]$InstanceId, [string]$FriendlyName) {
+  if ($InstanceId -match '^PCI\\VEN_8086&DEV_E440(?=&|\\|$)') {
+    return ($InstanceId -notmatch '^PCI\\VEN_8086&DEV_E440&SUBSYS_00948086(?=&|\\|$)')
+  }
   return ($FriendlyName -match '\bBE211\b' -and $InstanceId -match '^PCI\\VEN_8086&DEV_A840(?=&|\\|$)')
 }
 
@@ -354,7 +357,7 @@ if ($SelfTest) {
   function Ascii([string]$s) { return ("$s" -cmatch '^[\x09\x0A\x0D\x20-\x7E]*$') }
 
   # Exact supported IDs with a 4-hex boundary.
-  if ($SupportedCardPattern -ne '^PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))(?=&|\\|$)') {
+  if ($SupportedCardPattern -ne '^PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))(?=&|\\|$)') {
     $fail += "supported-card pattern changed: $SupportedCardPattern"
   }
   foreach ($mtkDev in '7902', '7961', '0608', '7922', '0616') {

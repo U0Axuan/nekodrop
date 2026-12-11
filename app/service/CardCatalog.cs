@@ -115,6 +115,9 @@ public static class CardCatalog
         // Intel AX203 on Arrow Lake (Bz family, HR radio): experimental, run on
         // real hardware by the project.
         Intel("7740", "AX203 (Bz)"),
+        // Intel AX211/BE211 (Sc CNVi, Panther Lake, 8086:E440): experimental. The GF
+        // radio runs (shown as AX211); the WH radio is refused by the radio itself (not ported).
+        Intel("E440", "AX211 (Panther Lake GF, experimental)"),
         // Intel BE201 (Bz CNVi, FM radio): iwxradio identifies it by PCI ID.
         new AdapterProfile("8086", "A840", "Intel", "BE201 (experimental)", ChipKind.Iwx, Be201Caps,
             ProxyInf, ProxyService, ProxyProvider, IntelProviders, Active: true),
@@ -230,6 +233,7 @@ public static class CardCatalog
         if (MatchesPrefixId(instanceId, Ax201SofHrId)) return Ax201SofHr;
         if (MatchesPrefixId(instanceId, Ax201SofHr7A70Id)) return Ax201SofHr7A70;
         if (Ax211BzId.IsMatch(instanceId)) return Ax211Bz;
+        if (vendor == "8086" && device == "E440" && !MatchesPrefixId(instanceId, @"PCI\VEN_8086&DEV_E440&SUBSYS_00948086")) return null;
         return AllProfiles.FirstOrDefault(profile => profile.VendorId == vendor && profile.DeviceId == device);
     }
 
@@ -368,12 +372,12 @@ public static class CardCatalog
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
         // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), four MT7922/MT7921 IDs and three MT7927 IDs: 33 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
-                          "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40"];
+                          "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
         Check(ActiveProfiles.Count == intel.Length + 15, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 15}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
-            var subsystem = dev == "A840" ? "00E4" : "0090"; // A840 with 0090 is an AX211, checked below
+            var subsystem = dev switch { "A840" => "00E4", "E440" => "0094", _ => "0090" }; // A840 with 0090 is an AX211, checked below
             var id = $"PCI\\VEN_8086&DEV_{dev}&SUBSYS_{subsystem}8086&REV_00\\3&11583659&0&A3";
             var p = MatchActive(id);
             if (p is null) { fail.Add($"8086:{dev} is not taken"); continue; }
@@ -392,6 +396,9 @@ public static class CardCatalog
                 Check(actual == expected, $"8086:{dev} mode {m} became {actual}, expected {expected}");
             }
         }
+
+        Check(MatchActive(@"PCI\VEN_8086&DEV_E440&SUBSYS_01148086") is null &&
+              MatchActive(@"PCI\VEN_8086&DEV_E440") is null, "the E440 WH or unknown subsystem must not be taken");
 
         // Parsing: case, boundaries, other buses.
         Check(TryParsePciId("pci\\ven_8086&dev_43f0&subsys_00748086\\3&1", out var v1, out var d1) && v1 == "8086" && d1 == "43F0",
