@@ -204,10 +204,18 @@ public static class CardCatalog
     static bool IsHex4(string s) => s.Length == 4 && s.All(Uri.IsHexDigit);
 
     const string Ax201SofHrId = @"PCI\VEN_8086&DEV_7AF0&SUBSYS_00748086";
-    internal static readonly AdapterProfile Ax201SofHr = Intel("7AF0", "AX201 (SoF/HR2)") with
-    {
-        Capabilities = AdapterCapabilities.IntelDefault with { SupportsKernelDriver = false }
-    };
+    const string Ax201SofHr7A70Id = @"PCI\VEN_8086&DEV_7A70&SUBSYS_00748086";
+    static readonly AdapterCapabilities Ax201SofHrCaps =
+        AdapterCapabilities.IntelDefault with { SupportsKernelDriver = false };
+    internal static readonly AdapterProfile Ax201SofHr = Intel("7AF0", "AX201 (SoF/HR2)") with { Capabilities = Ax201SofHrCaps };
+    internal static readonly AdapterProfile Ax201SofHr7A70 = Intel("7A70", "AX201 (SoF/HR2)") with { Capabilities = Ax201SofHrCaps };
+
+    internal static bool IsAx201SofHr(AdapterProfile? profile) =>
+        profile == Ax201SofHr || profile == Ax201SofHr7A70;
+
+    static bool MatchesPrefixId(string instanceId, string prefix) =>
+        instanceId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+        (instanceId.Length == prefix.Length || instanceId[prefix.Length] is '&' or '\\');
 
     /// <summary>8086:A840 on these subsystems is an AX211 (GF radio), not a BE201 (Intel's netwtw6e.inf, #383).</summary>
     static readonly System.Text.RegularExpressions.Regex Ax211BzId = new(
@@ -222,9 +230,8 @@ public static class CardCatalog
     public static AdapterProfile? Classify(string instanceId)
     {
         if (!TryParsePciId(instanceId, out var vendor, out var device)) return null;
-        if (instanceId.StartsWith(Ax201SofHrId, StringComparison.OrdinalIgnoreCase) &&
-            (instanceId.Length == Ax201SofHrId.Length || instanceId[Ax201SofHrId.Length] is '&' or '\\'))
-            return Ax201SofHr;
+        if (MatchesPrefixId(instanceId, Ax201SofHrId)) return Ax201SofHr;
+        if (MatchesPrefixId(instanceId, Ax201SofHr7A70Id)) return Ax201SofHr7A70;
         if (Ax211BzId.IsMatch(instanceId)) return Ax211Bz;
         return AllProfiles.FirstOrDefault(profile => profile.VendorId == vendor && profile.DeviceId == device);
     }
@@ -412,6 +419,18 @@ public static class CardCatalog
                                       sofHrId.Replace("7AF0", "43F0") })
             Check(MatchActive(other) != sofHr, $"identified {other} as the SoF/HR2 variant");
 
+        const string sofHr7A70Id = @"PCI\VEN_8086&DEV_7A70&SUBSYS_00748086";
+        var sofHr7A70 = MatchActive(sofHr7A70Id + @"&REV_11\3&1");
+        Check(sofHr7A70 == Ax201SofHr7A70 && sofHr7A70?.DeviceId == "7A70" &&
+              sofHr7A70?.FamilyName == "AX201 (SoF/HR2)" && IsAx201SofHr(sofHr7A70) &&
+              sofHr7A70?.Capabilities.SupportsKernelDriver is false &&
+              MatchActive(sofHr7A70Id.ToLowerInvariant()) == sofHr7A70 && MatchActive(sofHr7A70Id + @"\3&1") == sofHr7A70,
+              "7A70:00748086 SoF/HR2 variant not identified");
+        foreach (var other in new[] { @"PCI\VEN_8086&DEV_7A70", sofHr7A70Id + "0", sofHr7A70Id.Replace("00748086", "00908086"),
+                                      sofHr7A70Id.Replace("00748086", "00741028"), @"PCI\VEN_8086&DEV_7A70\SUBSYS_00748086" })
+            Check(!IsAx201SofHr(MatchActive(other)) && MatchActive(other)?.Capabilities == AdapterCapabilities.IntelDefault,
+                  $"identified {other} as the SoF/HR2 variant");
+
         // Built-in Realtek RTL8852CE: active, Devourer backend, forced to on demand.
         const string rtl = "PCI\\VEN_10EC&DEV_C852&SUBSYS_C85210EC\\4&1";
         var r = MatchActive(rtl);
@@ -450,45 +469,47 @@ public static class CardCatalog
         static bool SameLaunch(RadioLaunch got, string exe, params string[] args) =>
             got.ExeName == exe && got.Args.SequenceEqual(args);
 
-        if (sofHr is not null)
+        foreach (var (variant, variantId, devId) in new[] { (sofHr, sofHrId, "7AF0"), (sofHr7A70, sofHr7A70Id, "7A70") })
         {
-            Check(sofHr.Chip == ChipKind.Iwx && sofHr.Capabilities is
+            if (variant is null) { fail.Add($"SoF/HR2 ({devId}) missing"); continue; }
+            Check(variant.DeviceId == devId && IsAx201SofHr(variant) &&
+                  variant.Chip == ChipKind.Iwx && variant.Capabilities is
                   { SupportsKernelDriver: false, SupportsConcurrentWifi: true, SupportsFastSend: true, SupportsAggregate: true,
                     MinBarBytes: 0x2000, StationOn24GHz: true } &&
-                  EffectiveMode(NetMode.Concurrent, sofHr.Capabilities) == NetMode.Concurrent,
-                  "SoF/HR2 must use the user-mode Intel backend with station support");
+                  EffectiveMode(NetMode.Concurrent, variant.Capabilities) == NetMode.Concurrent,
+                  $"SoF/HR2 ({devId}) must use the user-mode Intel backend with station support");
             RadioLaunch Plan(AdapterProfile profile, int channel, bool kernel, bool probe, string? staConf = null) =>
                 BuildRadioLaunch(profile, channel, kernel, "CN", staConf, true, false, highThroughput: true, ax201SofChannel149Test20MHz: probe);
-            var narrow = Plan(sofHr, 149, false, true);
+            var narrow = Plan(variant, 149, false, true);
             Check(narrow.AwdlHe80Override is false &&
                   SameLaunch(narrow, "nekodrop-radio.exe", "149", "--width", "20", "--country", "CN", "--tx-window", "64", "--aggregate"),
-                  "SoF/HR2 width probe must keep channel 149 and disable HE80 on both daemons");
+                  $"SoF/HR2 ({devId}) width probe must keep channel 149 and disable HE80 on both daemons");
             const string stationConfig = @"C:\run\sta.conf";
-            var withStation = Plan(sofHr, 149, false, true, stationConfig);
+            var withStation = Plan(variant, 149, false, true, stationConfig);
             Check(withStation.AwdlHe80Override is false && SameLaunch(withStation, "nekodrop-radio.exe", "149", "--width", "20", "--country", "CN",
                                                       "--sta-config", stationConfig, "--tx-window", "64", "--aggregate"),
-                  "SoF/HR2 width probe must preserve the station config and disable HE80 on both daemons");
-            var generic = MatchActive(@"PCI\VEN_8086&DEV_7AF0")!;
-            Check(MatchActive(sofHrId.Replace("00748086", "00741028")) == generic && generic.Capabilities == AdapterCapabilities.IntelDefault,
-                  "7AF0 with the same subsystem device but another subsystem vendor must keep its generic capabilities");
+                  $"SoF/HR2 ({devId}) width probe must preserve the station config and disable HE80 on both daemons");
+            var generic = MatchActive($@"PCI\VEN_8086&DEV_{devId}")!;
+            Check(MatchActive(variantId.Replace("00748086", "00741028")) == generic && generic.Capabilities == AdapterCapabilities.IntelDefault,
+                  $"{devId} with the same subsystem device but another subsystem vendor must keep its generic capabilities");
             var defaults = new ServiceConfig();
-            var defaultLaunch = BuildRadioLaunch(sofHr, 149, false, "CN", null, true, false, highThroughput: defaults.HighThroughput,
+            var defaultLaunch = BuildRadioLaunch(variant, 149, false, "CN", null, true, false, highThroughput: defaults.HighThroughput,
                                                  ax201SofChannel149Test20MHz: defaults.Ax201SofChannel149Test20MHz ?? true);
             Check(defaults.Ax201SofChannel149Test20MHz is null && defaultLaunch.AwdlHe80Override is false &&
                   SameLaunch(defaultLaunch, "nekodrop-radio.exe", "149", "--width", "20", "--country", "CN", "--tx-window", "64", "--aggregate"),
-                  "SoF/HR2 clean configuration must use 20 MHz on channel 149");
+                  $"SoF/HR2 ({devId}) clean configuration must use 20 MHz on channel 149");
             var optOut = System.Text.Json.JsonSerializer.Deserialize<ServiceConfig>("{\"Ax201SofChannel149Test20MHz\":false}")!;
             Check(optOut.Ax201SofChannel149Test20MHz is false, "SoF/HR2 20 MHz opt-out not read from service.json");
-            var normal = Plan(sofHr, 149, false, false);
+            var normal = Plan(variant, 149, false, false);
             Check(normal.AwdlHe80Override is null && normal.Args.SequenceEqual(Plan(generic, 149, false, false).Args) &&
                   SameLaunch(normal, "nekodrop-radio.exe", "149", "--width", "80", "--country", "CN", "--tx-window", "64", "--aggregate", "--he80"),
-                  "SoF/HR2 default launch changed");
-            foreach (var (profile, channel, kernel) in new[] { (generic, 149, false), (sofHr, 44, false), (sofHr, 6, false), (sofHr, 149, true) })
+                  $"SoF/HR2 ({devId}) default launch changed");
+            foreach (var (profile, channel, kernel) in new[] { (generic, 149, false), (variant, 44, false), (variant, 6, false), (variant, 149, true) })
             {
                 var original = Plan(profile, channel, kernel, false);
                 var enabled = Plan(profile, channel, kernel, true);
                 Check(original.AwdlHe80Override is null && enabled.AwdlHe80Override is null &&
-                      original.Args.SequenceEqual(enabled.Args), "SoF/HR2 probe escaped its scope");
+                      original.Args.SequenceEqual(enabled.Args), $"SoF/HR2 ({devId}) probe escaped its scope");
             }
         }
 

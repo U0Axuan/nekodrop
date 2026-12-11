@@ -55,7 +55,7 @@ public sealed class IwxChip : IChipModule
 
     /// <summary>AX201 SoF/HR2 (docs/AX201-SOF.md): channel 149 at 20 MHz, without HE80.</summary>
     public RadioStart Adapt(RadioStart s) =>
-        s.Ax201SofNarrow149 && s.Profile == CardCatalog.Ax201SofHr && !s.Kernel && s.Channel == 149
+        s.Ax201SofNarrow149 && CardCatalog.IsAx201SofHr(s.Profile) && !s.Kernel && s.Channel == 149
             ? s with { Width = 20, HighThroughput = false, AwdlHe80Off = true }
             : s;
 
