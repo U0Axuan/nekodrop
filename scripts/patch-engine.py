@@ -3122,3 +3122,98 @@ if "getattr(browser, 'link_faulted', False)" not in text:
     if text.count(old) != 1:
         sys.exit('engine.py interface retry: peer reconciliation moved; update patch-engine.py')
     engine.write_text(text.replace(old, new, 1), encoding='utf-8')
+
+
+# Outbound AirDrop FileIcon preview: accept an optional pre-encoded JP2/JPEG
+# thumbnail (base64 in the {"do": "send", "icon": ...} command from the client)
+# and attach it as FileIcon in POST /Ask so iPhone / Mac accept prompts display
+# a thumbnail preview without adding image dependencies to the bundled Python.
+_hook('sender.py', [
+    (
+        'def ask_body(sender_name, files, transfer_id):' + NL +
+        '    """The request to send, with the keys an iPhone\'s own has, less its Apple' + NL +
+        '    identity and its preview picture."""' + NL +
+        '    return {' + NL,
+        'FILE_ICON_MAX_BYTES = 98304' + NL +
+        NL +
+        NL +
+        'def ask_body(sender_name, files, transfer_id, file_icon=None):' + NL +
+        '    """The request to send, with the keys an iPhone\'s own has, optionally' + NL +
+        '    carrying an Apple-native FileIcon preview thumbnail."""' + NL +
+        '    body = {' + NL,
+    ),
+    (
+        "        'ConvertMediaFormats': False," + NL +
+        '    }' + NL +
+        NL +
+        NL +
+        'def _blocks(path):' + NL,
+        "        'ConvertMediaFormats': False," + NL +
+        '    }' + NL +
+        '    if isinstance(file_icon, (bytes, bytearray)) and 16 <= len(file_icon) <= FILE_ICON_MAX_BYTES:' + NL +
+        "        body['FileIcon'] = bytes(file_icon)" + NL +
+        '    return body' + NL +
+        NL +
+        NL +
+        'def _blocks(path):' + NL,
+    ),
+    (
+        'def deliver(address, port, scope, context, sender_name, files, watch=None):' + NL,
+        'def deliver(address, port, scope, context, sender_name, files, watch=None, file_icon=None):' + NL,
+    ),
+    (
+        '        status, answer = post_plist(connection, \'/Ask\',' + NL +
+        '                                    ask_body(sender_name, files, transfer_id))' + NL,
+        '        status, answer = post_plist(connection, \'/Ask\',' + NL +
+        '                                    ask_body(sender_name, files, transfer_id, file_icon=file_icon))' + NL,
+    ),
+], 'FILE_ICON_MAX_BYTES = 98304', 'outbound FileIcon preview in /Ask')
+
+_hook('engine.py', [
+    (
+        NL + 'import secrets' + NL,
+        NL + 'import base64' + NL + 'import secrets' + NL,
+    ),
+    (
+        '    def start(self, key, peer_key, paths, scope, urls=None):' + NL,
+        '    def start(self, key, peer_key, paths, scope, urls=None, file_icon=None):' + NL,
+    ),
+    (
+        '        threading.Thread(target=self._run, args=(watch, peer, files, scope, valid_urls),' + NL,
+        '        threading.Thread(target=self._run, args=(watch, peer, files, scope, valid_urls, file_icon),' + NL,
+    ),
+    (
+        '    def _run(self, watch, peer, files, scope, urls=None):' + NL,
+        '    def _run(self, watch, peer, files, scope, urls=None, file_icon=None):' + NL,
+    ),
+    (
+        '                return sender.deliver(target.address, target.port, scope, self.context,' + NL +
+        '                                      self.settings.name, files, watch)' + NL,
+        '                if file_icon:' + NL +
+        '                    return sender.deliver(target.address, target.port, scope, self.context,' + NL +
+        '                                          self.settings.name, files, watch, file_icon=file_icon)' + NL +
+        '                return sender.deliver(target.address, target.port, scope, self.context,' + NL +
+        '                                      self.settings.name, files, watch)' + NL,
+    ),
+    (
+        "        elif do == 'send':" + NL +
+        "            urls = [str(u) for u in command.get('urls') or []]" + NL +
+        "            self.sending.start(str(command.get('id')), command.get('peer')," + NL +
+        "                               [str(path) for path in command.get('files') or []]," + NL +
+        '                               self.scope, urls=urls or None)' + NL,
+        "        elif do == 'send':" + NL +
+        "            urls = [str(u) for u in command.get('urls') or []]" + NL +
+        '            file_icon = None' + NL +
+        "            raw_icon = command.get('icon')" + NL +
+        '            if isinstance(raw_icon, str) and 16 <= len(raw_icon) <= 140000:' + NL +
+        '                try:' + NL +
+        '                    decoded_icon = base64.b64decode(raw_icon, validate=True)' + NL +
+        '                    if 16 <= len(decoded_icon) <= sender.FILE_ICON_MAX_BYTES:' + NL +
+        '                        file_icon = decoded_icon' + NL +
+        '                except Exception:' + NL +
+        '                    file_icon = None' + NL +
+        "            self.sending.start(str(command.get('id')), command.get('peer')," + NL +
+        "                               [str(path) for path in command.get('files') or []]," + NL +
+        '                               self.scope, urls=urls or None, file_icon=file_icon)' + NL,
+    ),
+], 'decoded_icon = base64.b64decode', 'engine send command optional base64 FileIcon')

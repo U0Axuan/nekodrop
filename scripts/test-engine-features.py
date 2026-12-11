@@ -844,5 +844,65 @@ class DiscoverSpeedupTests(unittest.TestCase):
         self.assertEqual(captured['env'].get('NEKODROP_BEACON_PARENT_PID'), str(os.getpid()))
 
 
+class OutboundFileIconTests(unittest.TestCase):
+    def test_ask_body_attaches_valid_file_icon_and_ignores_invalid(self):
+        import sender
+
+        item = sender.Outgoing('photo.jpg', 'photo.jpg', 1234, 0.0)
+        jp2 = b'\x00\x00\x00\x0cjP  \r\n\x87\n' + b'\x00' * 32
+        body = sender.ask_body('NekoPC', [item], 'TID-1', file_icon=jp2)
+        self.assertEqual(body.get('FileIcon'), jp2)
+
+        body_none = sender.ask_body('NekoPC', [item], 'TID-2')
+        self.assertNotIn('FileIcon', body_none)
+
+        body_huge = sender.ask_body('NekoPC', [item], 'TID-3', file_icon=b'\x00' * (sender.FILE_ICON_MAX_BYTES + 1))
+        self.assertNotIn('FileIcon', body_huge)
+
+    def test_engine_send_decodes_base64_icon_and_ignores_corrupt_icon(self):
+        import base64
+
+        jp2 = b'\x00\x00\x00\x0cjP  \r\n\x87\n' + b'\x01' * 32
+        eng = object.__new__(engine.Engine)
+        eng.scope = 5
+        eng.sending = mock.Mock()
+
+        eng.handle({'do': 'send', 'id': 's1', 'peer': 'fe80::1', 'files': ['a.jpg'],
+                    'icon': base64.b64encode(jp2).decode('ascii')})
+        eng.sending.start.assert_called_once_with('s1', 'fe80::1', ['a.jpg'], 5, urls=None, file_icon=jp2)
+
+        eng.sending.reset_mock()
+        eng.handle({'do': 'send', 'id': 's2', 'peer': 'fe80::1', 'files': ['a.jpg'],
+                    'icon': '!!!not-valid-base64!!!'})
+        eng.sending.start.assert_called_once_with('s2', 'fe80::1', ['a.jpg'], 5, urls=None, file_icon=None)
+
+    def test_sending_run_forwards_file_icon_to_deliver_only_when_present(self):
+        jp2 = b'\x00\x00\x00\x0cjP  \r\n\x87\n' + b'\x02' * 32
+        events = mock.Mock()
+        looking = mock.Mock()
+        looking.peer.return_value = None
+        looking.find.return_value = None
+        sending = engine.Sending(events, SimpleNamespace(name='NekoPC'), looking, context=None)
+        peer = SimpleNamespace(address='fe80::1', port=8770, name='iPhone')
+        seen_kwargs = []
+
+        def fake_deliver(address, port, scope, context, sender_name, files, watch=None, **kwargs):
+            seen_kwargs.append(dict(kwargs))
+            return engine.sender.SENT
+
+        with mock.patch.object(engine.sender, 'deliver', side_effect=fake_deliver):
+            w1 = engine.SendWatch(events, 's1', 100)
+            w1.peer_key = 'p1'
+            sending._watches['s1'] = w1
+            sending._run(w1, peer, [], 1, file_icon=jp2)
+
+            w2 = engine.SendWatch(events, 's2', 100)
+            w2.peer_key = 'p1'
+            sending._watches['s2'] = w2
+            sending._run(w2, peer, [], 1, file_icon=None)
+
+        self.assertEqual(seen_kwargs, [{'file_icon': jp2}, {}])
+
+
 if __name__ == '__main__':
     unittest.main()
