@@ -225,7 +225,7 @@ begin
         Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
     if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\NekoDropService', 'Start', StartType) and
-        (StartType = 4) and not QuickShareOnlyInstall
+        (StartType = 4) and not QuickShareOnlyInstall then
     begin
       ServiceDisabled := True;
       Log('NekoDropService is disabled. Skipping client launch.');
