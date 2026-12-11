@@ -21,7 +21,7 @@ If a supported AirDrop card is also present, the normal installation path takes 
 ## Requirements
 
 - Windows has a working Intel AC 3165 driver and the Wi-Fi adapter is connected to a network.
-- Windows has a working Bluetooth adapter with Bluetooth LE support, and Bluetooth is turned on.
+- Windows has a working Bluetooth adapter with Bluetooth LE support, and Bluetooth is turned on. Intel AC 3165 integrates Bluetooth 4.2; it does not provide BLE Extended Advertising. The client therefore keeps the legacy connectable GATT advertisement path and logs whether extended advertising is available. Google notes that lack of BLE Extended Advertising can affect discovery on certain networks, so this path still needs physical validation.
 - For the high-speed WIFI_LAN upgrade, the Android phone and PC must be reachable on the same local IPv4 network. Client isolation, guest Wi-Fi isolation, VPN routing, or firewall policy can prevent peer-to-peer connections.
 - Windows Firewall must allow the nekodrop Quick Share rules on the local subnet. The installer does not open these ports to public networks.
 
@@ -48,6 +48,7 @@ The bridge can negotiate Bluetooth RFCOMM as a fallback, but Bluetooth-only tran
 - [ ] Installer identifies 8086:3165 as Quick Share-only, not AirDrop-supported.
 - [ ] Windows Wi-Fi remains connected before, during, and after nekodrop starts.
 - [ ] Bluetooth LE readiness is reported by the Quick Share protocol.
+- [ ] The log reports whether BLE Extended Advertising is supported; on AC 3165, confirm the legacy GATT advertising fallback starts successfully.
 - [ ] Android can discover the PC from the native Quick Share UI.
 - [ ] PC can discover Android.
 - [ ] PC → Android file transfer succeeds over WIFI_LAN.
