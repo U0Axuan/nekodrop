@@ -13,7 +13,7 @@ nekodrop talks to the Wi-Fi chip directly through modular backends (`CardCatalog
 
 The table says which have been tested on real hardware. Cards outside it: see [Supporting a new card](#supporting-a-new-card).
 
-**Quick Share-only exception:** Intel Dual Band Wireless-AC 3165 (`8086:3165`) can use the Google Quick Share module without radio takeover; it is **not** an AirDrop-supported card. See [Quick Share on AC 3165](QUICK-SHARE.md).
+**LAN-share-only exception:** Intel Dual Band Wireless-AC 3165 (`8086:3165`) can use Xiaomi HyperOS Share and other LAN protocols without radio takeover; it is **not** an AirDrop-supported card. See [Xiaomi Share on AC 3165](XIAOMI-SHARE-3165.md).
 
 **Full multi-vendor compatibility matrix (Intel / Realtek / MediaTek / Qualcomm): [docs/COMPATIBILITY.md](COMPATIBILITY.md)** · **Release history: [CHANGELOG.md](../CHANGELOG.md)** · **Driver architecture: [docs/HARDWARE.md](HARDWARE.md)**
 
