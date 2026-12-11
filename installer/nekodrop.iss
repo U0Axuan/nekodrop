@@ -101,7 +101,7 @@ Source: "..\build\stage\*"; DestDir: "{tmp}\nekodrop-stage"; Flags: recursesubdi
 Name: "{autoprograms}\nekodrop\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"
 Name: "{autodesktop}\nekodrop"; Filename: "{app}\nekodrop.exe"; AppUserModelID: "nekodrop.app"; Tasks: desktop
 ; One-click rollback: gives the Wi-Fi card back to Intel's driver (restore.ps1).
-Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0
+Name: "{autoprograms}\nekodrop\nekodrop - restore Windows Wi-Fi"; Filename: "{app}\restore.cmd"; IconFilename: "{sys}\netshell.dll"; IconIndex: 0; Check: not QuickShareOnlyInstall
 ; Diagnostic report for bug reports: logs and system details, redacted (report.ps1).
 Name: "{autoprograms}\nekodrop\nekodrop - diagnostic report"; Filename: "{app}\report.cmd"; IconFilename: "{sys}\imageres.dll"; IconIndex: 76
 
@@ -139,6 +139,12 @@ begin
       Result := True;
 end;
 
+// AC 3165 installs do not install or run the AirDrop radio stack.
+function QuickShareOnlyInstall: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\quickshare-only'));
+end;
+
 // True when modules.json (written by install.ps1 just now) lists Clash TUN switching.
 function ClashModuleOn: Boolean;
 var
@@ -149,7 +155,7 @@ end;
 
 function ShouldLaunchClient: Boolean;
 begin
-  Result := not InstallFailed and not ServiceDisabled;
+  Result := not InstallFailed and (not ServiceDisabled or QuickShareOnlyInstall);
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -219,7 +225,7 @@ begin
         Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
     if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\NekoDropService', 'Start', StartType) and
-        (StartType = 4) then
+        (StartType = 4) and not QuickShareOnlyInstall
     begin
       ServiceDisabled := True;
       Log('NekoDropService is disabled. Skipping client launch.');
