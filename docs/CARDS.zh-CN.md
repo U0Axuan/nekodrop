@@ -13,7 +13,7 @@ nekodrop 通过模块化底层驱动后端（`CardCatalog` + `radio_backend.h`�
 
 哪些在真机上测过，见下表。表外的网卡见[适配新网卡](#适配新网卡)。
 
-**Quick Share-only 例外：** Intel Dual Band Wireless-AC 3165（`8086:3165`）可使用 Google Quick Share，无需接管 Wi-Fi 无线电；但它**不支持 AirDrop/AWDL**。安装器会保留 Windows 原生 Wi-Fi 和蓝牙驱动。详见 [AC 3165 的 Quick Share 说明](QUICK-SHARE.md)。
+**LAN-share-only 例外：** Intel Dual Band Wireless-AC 3165（`8086:3165`）可使用小米澎湃 OS 互传等局域网协议，无需接管 Wi-Fi 无线电；但它**不支持 AirDrop/AWDL**。安装器会保留 Windows 原生 Wi-Fi 驱动，并自动启用小米互传模块。详见 [AC 3165 的小米互传说明](XIAOMI-SHARE-3165.md)。
 
 **完整跨品牌网卡兼容性文档（Intel / Realtek / MediaTek / 高通）：[docs/COMPATIBILITY.zh-CN.md](COMPATIBILITY.zh-CN.md)** · **更新日志：[CHANGELOG.md](../CHANGELOG.md)** · **底层多网卡架构：[docs/HARDWARE.md](HARDWARE.md)**
 
