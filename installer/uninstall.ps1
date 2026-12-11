@@ -295,7 +295,11 @@ Try-Step 'Firewall' {
 }
 
 # The TAP-Windows package can also be in use by another program.
-Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+if (Test-Path -LiteralPath (Join-Path $Target 'quickshare-only')) {
+  'Quick Share-only installation: no nekodrop TAP adapter was installed; leaving any existing TAP adapter untouched.'
+} else {
+  Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+}
 
 Try-Step 'Files' {
   Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue
