@@ -396,7 +396,8 @@ if ($SelfTest) {
     if ("PCI\VEN_8086&DEV_$d\3&1" -notmatch $SupportedCardPattern) { $fail += "8086:$d backslash ID not accepted" }
     if ("pci\ven_8086&dev_$($d.ToLower())&subsys_00748086" -notmatch $SupportedCardPattern) { $fail += "8086:$d not accepted in lower case" }
     $kind = if ($d -eq 'A840') { 'intel-be-exp' } else { 'supported' }
-    if ((Classify-WifiCard "PCI\VEN_8086&DEV_$d&SUBSYS_00748086").Kind -ne $kind) { $fail += "8086:$d not classified as $kind" }
+    $sub = if ($d -eq 'E440') { '00948086' } else { '00748086' }
+    if ((Classify-WifiCard "PCI\VEN_8086&DEV_$d&SUBSYS_$sub").Kind -ne $kind) { $fail += "8086:$d not classified as $kind" }
   }
   # Built-in Realtek RTL8852CE (10EC:C852), RTL8852BE (10EC:B852/B85B), and RTL8922AE (10EC:8922): accepted in all forms.
   foreach ($okRtl in 'PCI\VEN_10EC&DEV_C852&SUBSYS_C85210EC&REV_00\4&1&0&00E8', 'PCI\VEN_10EC&DEV_C852', 'PCI\VEN_10EC&DEV_C852\4&1', 'pci\ven_10ec&dev_c852&subsys_c85210ec') {

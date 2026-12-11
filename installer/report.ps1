@@ -512,8 +512,10 @@ if ($SelfTest) {
   if ($rtw89Card.Status -notmatch 'on-demand' -or $rtw89Card.Status -notmatch 'RTL8922AE') { $fail += "10EC:8922 status missing on-demand/RTL8922AE: $($rtw89Card.Status)" }
   foreach ($d in $SupportedIntelIds) {
     $kind = if ($d -eq 'A840') { 'intel-be-exp' } else { 'supported' }
-    if ((Classify-WifiCard "PCI\VEN_8086&DEV_$d").Kind -ne $kind) { $fail += "8086:$d not classified as $kind" }
+    $id = if ($d -eq 'E440') { 'PCI\VEN_8086&DEV_E440&SUBSYS_00948086' } else { "PCI\VEN_8086&DEV_$d" }
+    if ((Classify-WifiCard $id).Kind -ne $kind) { $fail += "8086:$d not classified as $kind" }
   }
+  if ((Classify-WifiCard 'PCI\VEN_8086&DEV_E440&SUBSYS_01148086').Kind -ne 'intel-be211') { $fail += 'E440 WH must report as unsupported' }
   # Ethernet chips must never be taken for Wi-Fi by their ID.
   foreach ($eth in 'PCI\VEN_10EC&DEV_8168', 'PCI\VEN_10EC&DEV_8125', 'PCI\VEN_8086&DEV_15F3', 'PCI\VEN_8086&DEV_15BC', 'PCI\VEN_14E4&DEV_16B1') {
     if (Test-KnownWifiId $eth) { $fail += "$eth is Ethernet but listed as Wi-Fi" }

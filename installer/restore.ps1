@@ -343,7 +343,7 @@ if ($SelfTest) {
   }
 
   # 1. Supported Intel IDs and strict 4-hex boundary check.
-  if ($SupportedIntelIds.Count -ne 18) { $fail += "expected 18 Intel IDs, got $($SupportedIntelIds.Count)" }
+  if ($SupportedIntelIds.Count -ne 19 -or $SupportedIntelIds -notcontains 'E440') { $fail += "expected 19 Intel IDs including E440, got $($SupportedIntelIds.Count)" }
   if ($KnownCatalogIds -notcontains '8086:A840') { $fail += '8086:A840 missing from known catalog IDs' }
   # An MT7927 on its vendor driver is still found when the proxy binding is gone.
   $mt7927Id = 'PCI\VEN_14C3&DEV_7927&SUBSYS_E0FE105B&REV_00\6&1'

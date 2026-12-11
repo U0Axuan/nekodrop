@@ -424,7 +424,7 @@ public static class CardCatalog
 
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
         // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), four MT7922/MT7921 IDs, three MT7927 IDs
-        // and the RTL8832CU USB adapter: 34 active profiles.
+        // and the RTL8832CU USB adapter: 35 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
         Check(ActiveProfiles.Count == intel.Length + 16, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 16}");
