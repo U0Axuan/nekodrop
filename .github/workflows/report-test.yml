@@ -5,7 +5,9 @@ name: report-test
 on:
   workflow_dispatch:
   push:
-    paths: ['installer/report.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+    paths: ['installer/install.ps1', 'installer/report.ps1', 'installer/restore.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
+  pull_request:
+    paths: ['installer/install.ps1', 'installer/report.ps1', 'installer/restore.ps1', '.github/report-fixture/**', '.github/workflows/report-test.yml']
 permissions:
   contents: read
 jobs:
@@ -23,6 +25,11 @@ jobs:
         run: |
           powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File installer\report.ps1 -SelfTest
           if ($LASTEXITCODE) { throw "report.ps1 -SelfTest exited $LASTEXITCODE" }
+      - name: Run install.ps1 self-tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File installer\install.ps1 -SelfTest
+          if ($LASTEXITCODE) { throw "install.ps1 -SelfTest exited $LASTEXITCODE" }
       - name: Run report.ps1 (Windows PowerShell 5.1)
         shell: powershell
         run: |
