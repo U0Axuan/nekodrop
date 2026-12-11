@@ -212,6 +212,7 @@ public sealed partial class Supervisor : IDisposable
                     _ = Task.Run(() => WlanWake.Sync(Say, target.InstanceId, TimeSpan.FromSeconds(30), _cts.Token));
             }
         }
+        RegisterPowerNotification();
         _ = Task.Run(() => Watchdog(_cts.Token));
     }
 
@@ -472,6 +473,7 @@ public sealed partial class Supervisor : IDisposable
             giveBack |= _cfg.PausedAfterQuit || _quitHandBackEpoch == _wifiEpoch || _stationRetained || _stationModeEpoch == _wifiEpoch;
             _cts.Cancel();
         }
+        UnregisterPowerNotification();
         Stop(why, giveBack);
         FlushLogs();
     }
