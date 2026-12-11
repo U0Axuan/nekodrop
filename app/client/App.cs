@@ -74,7 +74,7 @@ public sealed partial class App : Application
     string[] _startArgs = [];
     public static App Instance => (App)Current;
     /// <summary>True when this installation intentionally runs Quick Share without taking the Wi-Fi card for AirDrop.</summary>
-    public static bool QuickShareOnly => File.Exists(Path.Combine(AppContext.BaseDirectory, "quickshare-only"));
+    public static bool LanShareOnly => File.Exists(Path.Combine(AppContext.BaseDirectory, "lan-share-only"));
     public AppModel Model { get; } = new();
     public Settings Settings { get; } = Settings.Load();
     public ServiceLink Service { get; } = new();
@@ -198,8 +198,8 @@ public sealed partial class App : Application
         Model.LocalSendOn = Settings.LocalSendOn;
         EngineLog(Protocols.DescribeReadiness());
         Protocols.Apply(Settings);
-        if (!QuickShareOnly && Settings.Discoverable) StartEngine();
-        if (!QuickShareOnly)
+        if (!LanShareOnly && Settings.Discoverable) StartEngine();
+        if (!LanShareOnly)
         {
             _wake.AirDropNearby += () => Dispatcher.BeginInvoke(() =>
             {
@@ -281,7 +281,7 @@ public sealed partial class App : Application
         Settings.Receive = mode;
         Settings.Save();
         if (!Model.Allow) SetDiscoverable(true); // starts the engine, which reads the mode
-        else if (changed && !QuickShareOnly) RestartEngine();
+        else if (changed && !LanShareOnly) RestartEngine();
         _window?.ShowMark();
         _settings?.ShowReceive();
     }
@@ -292,7 +292,7 @@ public sealed partial class App : Application
         Settings.Discoverable = on;
         Settings.Save();
         Protocols.Apply(Settings);
-        if (!QuickShareOnly)
+        if (!LanShareOnly)
         {
             if (on) { StartEngine(); Service.Wake(); }
             else { _airDropActive.Clear(); SyncMtaRadioYield(); _ = UpdateEngine(); }
