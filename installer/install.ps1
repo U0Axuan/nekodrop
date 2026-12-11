@@ -378,6 +378,17 @@ function Get-LanShareModules([string]$Spec) {
   return @($resolved.Chosen)
 }
 
+# Files renamed aside because Explorer or a service still had them open cannot
+# be deleted immediately. Remove those backups on the next install, after the
+# process holding the old image has exited (usually after a reboot). This avoids
+# compiling a one-off C# P/Invoke helper with Add-Type/csc.exe.
+function Remove-StaleBinaryBackups([string]$Dir) {
+  if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return }
+  Get-ChildItem -LiteralPath $Dir -Recurse -File -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '\.(?:dll|exe)\.\d{14}\.old$' } |
+    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+}
+
 if ($SelfTest) {
   $fail = @()
   function Dev([string]$id, [string]$name = '', [string]$class = 'Net') {
@@ -658,6 +669,20 @@ if ($SelfTest) {
   if (($mods.Chosen -join ',') -ne 'huaweishare,grid') { $fail += "modules mixed: $($mods.Chosen -join ',')" }
   if (((Get-LanShareModules '') -join ',') -ne 'xiaomi,radar') { $fail += 'LAN-only install does not include Xiaomi Share' }
   if (((Get-LanShareModules 'quickshare,radar') -join ',') -ne 'quickshare,xiaomi,radar') { $fail += 'LAN-only install did not preserve selected modules' }
+  # Stale DLL/EXE backups are removed, while unrelated .old files are preserved.
+  $backupDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-backup-selftest-$PID"
+  New-Item -ItemType Directory -Force (Join-Path $backupDir 'sub') | Out-Null
+  try {
+    $staleDll = Join-Path $backupDir 'nekodrop-shell.dll.20261211000000.old'
+    $staleExe = Join-Path (Join-Path $backupDir 'sub') 'nekodrop-radio.exe.20261211000000.old'
+    $keepFile = Join-Path $backupDir 'notes.txt.old'
+    [IO.File]::WriteAllText($staleDll, 'old dll')
+    [IO.File]::WriteAllText($staleExe, 'old exe')
+    [IO.File]::WriteAllText($keepFile, 'keep')
+    Remove-StaleBinaryBackups $backupDir
+    if ((Test-Path -LiteralPath $staleDll) -or (Test-Path -LiteralPath $staleExe)) { $fail += 'stale locked-binary backups were not cleaned up' }
+    if (-not (Test-Path -LiteralPath $keepFile)) { $fail += 'backup cleanup removed a non-binary .old file' }
+  } finally { Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue }
   # -Modules auto: an update never takes away what an install had.
   $autoDir = Join-Path ([IO.Path]::GetTempPath()) "nekodrop-auto-selftest-$PID"
   New-Item -ItemType Directory -Force $autoDir | Out-Null
@@ -811,9 +836,8 @@ Step "copy to $Target" {
   # COM hosts, which are not ours to stop, so the copy failed on it five times
   # in a row.  A loaded DLL can still be renamed: move it aside, Explorer keeps
   # the old one until it restarts, and the new one is used from then on.
-  # Leftovers from earlier updates go now, or at the next restart if still loaded.
-  Get-ChildItem -LiteralPath $Target -Filter 'nekodrop-shell.dll.*.old' -ErrorAction SilentlyContinue |
-    ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+  # Remove stale backups from earlier updates when no process holds them.
+  Remove-StaleBinaryBackups $Target
   $shellDll = Join-Path $Target 'nekodrop-shell.dll'
   if (Test-Path -LiteralPath $shellDll) {
     try { [IO.File]::Open($shellDll, 'Open', 'ReadWrite', 'None').Dispose() }
@@ -822,23 +846,14 @@ Step "copy to $Target" {
       try {
         Move-Item -LiteralPath $shellDll $aside -Force -ErrorAction Stop
         "    nekodrop-shell.dll is in use by Explorer: moved aside, replaced after the next sign-in"
-        if (-not ('NekoDrop.MoveLater' -as [type])) {
-          Add-Type -Namespace NekoDrop -Name MoveLater -MemberDefinition @'
-[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-public static extern bool MoveFileEx(string from, string to, int flags);
-'@
-        }
-        [NekoDrop.MoveLater]::MoveFileEx($aside, $null, 4) | Out-Null  # MOVEFILE_DELAY_UNTIL_REBOOT
+        # The renamed file is harmless; a later install removes it after Explorer exits.
       } catch { "    nekodrop-shell.dll is in use and could not be moved aside: $($_.Exception.Message)" }
     }
   }
   # A radio exe can be held by a SYSTEM process that will not die: a stuck
   # WinUSB I/O leaves a zombie whose image is still mapped, so the copy cannot
   # overwrite it. Windows still allows renaming a running image, so move it
-  # aside and replace it; the old image is removed at the next reboot.
-  if (-not ('NekoDrop.MoveLater' -as [type])) {
-    Add-Type -Namespace NekoDrop -Name MoveLater -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string from, string to, int flags);'
-  }
+  # aside and replace it. The stale image is cleaned up on a later install.
   Get-ChildItem -LiteralPath $Target -Recurse -Filter '*.exe' -Force -ErrorAction SilentlyContinue |
     ForEach-Object {
       try {
@@ -847,8 +862,7 @@ public static extern bool MoveFileEx(string from, string to, int flags);
         $aside = "$($_.FullName).$((Get-Date).ToString('yyyyMMddHHmmss')).old"
         try {
           Move-Item -LiteralPath $_.FullName -Destination $aside -Force -ErrorAction Stop
-          [NekoDrop.MoveLater]::MoveFileEx($aside, $null, 4) | Out-Null  # MOVEFILE_DELAY_UNTIL_REBOOT
-          "    $($_.Name) is locked by a running process: moved aside, removed after the next reboot"
+          "    $($_.Name) is locked by a running process: moved aside; its stale copy will be cleaned up on the next install"
         } catch { "    $($_.Name) is locked and could not be moved aside: $($_.Exception.Message)" }
       }
     }
