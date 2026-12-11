@@ -6,6 +6,14 @@
 
 ---
 
+## v2.9.6 (Preview / 预览版)
+
+- **恢复 Windows Wi-Fi 后，AirDrop 停止在已失效的网卡接口上反复搜设备**（#431）。接口回来后自动恢复搜索。 / AirDrop pauses discovery on an unavailable interface and resumes when it becomes reachable again.
+- **只关 AirDrop，托盘不再显示「已暂停」**（#422）。LocalSend 和安卓互传的接收状态照常显示。 / Turning off AirDrop no longer makes the whole app look paused in the tray.
+- **改进睡眠唤醒和无线配置保存，修正一款 AX201 的网卡识别**（#419、#416、#418）。LocalSend 会核对 HTTPS 接收端的证书（#408）。 / Improved wake handling and configuration writes, corrected an AX201 profile, and added LocalSend receiver certificate verification.
+- **AirDrop 更快重试刚唤醒的 iPhone**（#434）；**MT7922 / RZ616** 在接收中断时会尝试恢复（#435）。 / AirDrop retries a newly awakened iPhone sooner and attempts recovery if MT7922 stops receiving during a session.
+- **同一个安装包包含三项网卡更新**：Intel **BE200** 并发联网和 AirDrop（#438）、Panther Lake **AX211 GF / E440:0094**（#428）、TP-Link **RTL8832CU USB / 2357:0150** 按需传输（#391）。 / One installer includes BE200 Concurrent updates, Panther Lake AX211 GF support, and on-demand AirDrop for RTL8832CU USB.
+
 ## v2.9.5 (Preview / 预览版)
 
 **修复 / Fixed**

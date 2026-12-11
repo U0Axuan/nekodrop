@@ -521,6 +521,9 @@ if ($SelfTest) {
   $be211 = Dev $a840Id 'Intel(R) Wi-Fi 7 BE211 320MHz'
   if ((Test-SupportedWifiCard $be211) -or (Classify-WifiCard $be211.InstanceId $be211.FriendlyName).Kind -ne 'intel-be211') { $fail += 'A840 BE211 not refused' }
   if ($Be211UnsupportedMessage -notmatch 'BE211.*DEV_A840.*WH radio.*different firmware') { $fail += 'A840 BE211 refusal message incomplete' }
+  $e440Gf = Dev 'PCI\VEN_8086&DEV_E440&SUBSYS_00948086&REV_01\3&1' 'Intel(R) Wi-Fi 6E AX211'
+  $e440Wh = Dev 'PCI\VEN_8086&DEV_E440&SUBSYS_01148086&REV_01\3&1' 'Intel(R) Wi-Fi 7 BE211'
+  if (-not (Test-SupportedWifiCard $e440Gf) -or (Test-SupportedWifiCard $e440Wh)) { $fail += 'E440 support must be limited to the 0094 GF subsystem' }
   $badA840 = Dev 'PCI\VEN_8086&DEV_A8401&SUBSYS_00E48086' 'Intel(R) Wi-Fi 7 BE211 320MHz'
   if ((Test-SupportedWifiCard $badA840) -or (Test-UnportedBe211 $badA840.InstanceId $badA840.FriendlyName) -or (Test-KnownWifiId $badA840.InstanceId)) { $fail += '5-digit DEV_A8401 matched as A840' }
   # The Arrow Lake CNVi slot by the radio Intel's driver names (#30).
@@ -697,7 +700,13 @@ $pnpAll = @(Get-PnpDevice -PresentOnly)
 if (-not ($pnpAll | Where-Object { Test-SupportedWifiCard $_ })) {
   $cnviWifi7 = $pnpAll | Where-Object { Test-UnportedCnviRadio $_ } | Select-Object -First 1
   if ($cnviWifi7) { throw (Format-CnviWifi7Message $cnviWifi7) }
-  if ($pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName }) { throw $Be211UnsupportedMessage }
+  $unportedBe211 = $pnpAll | Where-Object { Test-UnportedBe211 $_.InstanceId $_.FriendlyName } | Select-Object -First 1
+  if ($unportedBe211) {
+    if ($unportedBe211.InstanceId -match '^PCI\\VEN_8086&DEV_E440(?=&|\\|$)') {
+      throw 'Panther Lake E440: nekodrop supports the AX211 GF variant (SUBSYS_00948086). This subsystem is not on that list.'
+    }
+    throw $Be211UnsupportedMessage
+  }
   # Naming the cards is a courtesy: if reading the adapters or formatting
   # fails, the refusal is still made, with the earlier one-line message.
   $refusal = $null
