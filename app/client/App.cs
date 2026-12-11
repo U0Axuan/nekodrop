@@ -73,7 +73,7 @@ public sealed partial class App : Application
     string _pipeName = "";
     string[] _startArgs = [];
     public static App Instance => (App)Current;
-    /// <summary>True when this installation intentionally runs Quick Share without taking the Wi-Fi card for AirDrop.</summary>
+    /// <summary>True when this installation runs LAN share protocols without taking the Wi-Fi card for AirDrop.</summary>
     public static bool LanShareOnly => File.Exists(Path.Combine(AppContext.BaseDirectory, "lan-share-only"));
     public AppModel Model { get; } = new();
     public Settings Settings { get; } = Settings.Load();
