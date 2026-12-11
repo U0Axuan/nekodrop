@@ -494,6 +494,7 @@
   "ls.onHint": "Envoyer et recevoir des téléphones et des ordinateurs qui fonctionnent LocalSend (Android, iPhone, Mac, Windows, Linux) sur le même réseau Wi-Fi ou local. Utilisez le port TCP / UDP 53317.",
   "ls.err.pin": "Le destinataire demande un PIN, qui n'est pas encore supporté",
   "ls.err.unreachable": "Vous ne pouvez pas atteindre le LocalSend du récepteur : assurez-vous que LocalSend est ouvert sur lui et dans l'avant-garde (il peut cesser de recevoir lorsqu'il est bloqué ou dans le fond), sur le même réseau",
+  "ls.err.identity": "Impossible de vérifier l’appareil destinataire LocalSend. Recherchez à nouveau l’appareil, puis réessayez.",
   "ls.err.busy": "Le destinataire est occupé avec un autre transfert; essayez de nouveau brièvement",
   "tray.mtaRelaySub": "Autoconférence Apple  ⁇  Android",
   "mta.tag": "Android partage",
