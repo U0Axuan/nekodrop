@@ -114,7 +114,7 @@ Type: files; Name: "{autoprograms}\nekodrop - diagnostic report.lnk"
 [Run]
 ; Started as the signed-in user: the first start registers the Explorer
 ; "用 nekodrop 发送" menu, Send To and the notification protocol for that user.
-Filename: "{app}\nekodrop.exe"; Description: "{cm:StartNow}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShouldLaunchClient
+Filename: "{app}\nekodrop.exe"; Parameters: "{code:GetClientParameters}"; Description: "{cm:StartNow}"; Flags: postinstall nowait skipifsilent runasoriginaluser; Check: ShouldLaunchClient
 
 [UninstallRun]
 Filename: "{app}\nekodrop-flclash-link.exe"; Parameters: "--disable"; Flags: waituntilterminated skipifdoesntexist runhidden; RunOnceId: "nekodrop-clashegress"
@@ -140,9 +140,17 @@ begin
 end;
 
 // AC 3165 installs do not install or run the AirDrop radio stack.
-function QuickShareOnlyInstall: Boolean;
+function LanShareOnlyInstall: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{app}\quickshare-only'));
+  Result := FileExists(ExpandConstant('{app}\lan-share-only'));
+end;
+
+function GetClientParameters(Param: String): String;
+begin
+  if LanShareOnlyInstall then
+    Result := '--xiaomi-setup'
+  else
+    Result := '';
 end;
 
 // True when modules.json (written by install.ps1 just now) lists Clash TUN switching.
@@ -155,7 +163,7 @@ end;
 
 function ShouldLaunchClient: Boolean;
 begin
-  Result := not InstallFailed and (not ServiceDisabled or QuickShareOnlyInstall);
+  Result := not InstallFailed and (not ServiceDisabled or LanShareOnlyInstall);
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -225,7 +233,7 @@ begin
         Log(Format('Could not enable the Clash TUN watcher (error %d).', [Code]));
     // The Wi-Fi recovery script disables the service; keep it that way (#199).
     if RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\NekoDropService', 'Start', StartType) and
-        (StartType = 4) and not QuickShareOnlyInstall then
+        (StartType = 4) and not LanShareOnlyInstall then
     begin
       ServiceDisabled := True;
       Log('NekoDropService is disabled. Skipping client launch.');
