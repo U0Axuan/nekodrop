@@ -2867,3 +2867,91 @@ _hook('engine.py', [
     ),
 ], 'preserveTimestamps', 'engine preserveTimestamps setting and stored event metadata')
 
+
+# Faster iPhone AirDrop discovery and beacon cold-start:
+# - Pass NEKODROP_BEACON_PARENT_PID so airdrop-beacon.ps1 skips WMI Get-CimInstance.
+# - Immediately retry /Discover once after 150 ms when iOS sharingd closes the
+#   very first post-wake TLS connection (RemoteDisconnected) before responding,
+#   avoiding a wasted 2.0 s PROBE_PAUSE_SECONDS wait on every fresh discovery.
+# - Align next_probe to 3.5 s (past the 2.5 s BLE OFF gap) when ConnectionRefused
+#   triggers a BLE repulse instead of probing prematurely while BLE is off.
+_hook('sender.py', [
+    (
+        "            env['NEKODROP_BEACON_MODE'] = self._mode_file" + NL,
+        "            env['NEKODROP_BEACON_MODE'] = self._mode_file" + NL +
+        "            env['NEKODROP_BEACON_PARENT_PID'] = str(os.getpid())" + NL,
+    ),
+], 'NEKODROP_BEACON_PARENT_PID', 'pass parent PID to airdrop-beacon.ps1')
+
+_hook('engine.py', [
+    (
+        'BEACON_RESUME_AFTER_S = 5.0  # nekodrop: quiet time before it comes back' + NL,
+        'BEACON_RESUME_AFTER_S = 5.0  # nekodrop: quiet time before it comes back' + NL +
+        'DISCOVER_WARMUP_RETRY_S = 0.15  # nekodrop: fast retry on first iOS RemoteDisconnected' + NL +
+        'REPULSE_PROBE_WAIT_S = 3.5  # nekodrop: wait past 2.5 s BLE OFF gap before re-probing' + NL,
+    ),
+    (
+        NL.join([
+            '    def _probe(self, key, peer, scope, stop):',
+            '        try:',
+            '            found = sender.receiver_identity(peer.address, peer.port, scope, self.context)',
+            '        except sender.Unwilling as error:',
+            "            logging.info('a receiver at %s refuses this computer: %s', peer.address, error)",
+            '            found = None',
+            '        except sender.Unreachable as error:',
+            "            logging.info('a receiver at %s does not answer yet: %s', peer.address, error)",
+            '            found = False',
+            "            if not stop.is_set() and ('10061' in str(error) or 'refused' in str(error).lower()):",
+            "                self.repulse_beacon('refused')",
+            '        with self._lock:',
+            '            peer.probing = False',
+            '            # None is a receiver that keeps its name for those it knows, or',
+            '            # would not have our certificate at all.',
+            '            peer.shy = found is None',
+            '            peer.next_probe = time.monotonic() + (',
+            '                UNWILLING_PAUSE_SECONDS if peer.shy else PROBE_PAUSE_SECONDS)',
+            '            still_there = self._peers.get(key) is peer and not stop.is_set()',
+            '            if found and still_there:',
+            '                peer.name, peer.model = found',
+        ]),
+        NL.join([
+            '    def _probe(self, key, peer, scope, stop):',
+            '        pulsed = False',
+            '        found = False',
+            '        for attempt in range(2):',
+            '            try:',
+            '                found = sender.receiver_identity(peer.address, peer.port, scope, self.context)',
+            '                break',
+            '            except sender.Unwilling as error:',
+            "                logging.info('a receiver at %s refuses this computer: %s', peer.address, error)",
+            '                found = None',
+            '                break',
+            '            except sender.Unreachable as error:',
+            '                err_s = str(error).lower()',
+            '                # iOS sharingd frequently drops the first /Discover right after BLE wake',
+            '                # and answers within ~100 ms on an immediate second TLS connection.',
+            "                if attempt == 0 and not stop.is_set() and ('remote end closed' in err_s or 'remotedisconnected' in err_s):",
+            "                    logging.info('a receiver at %s closed warmup /Discover; retrying in %d ms',",
+            '                                 peer.address, int(DISCOVER_WARMUP_RETRY_S * 1000))',
+            '                    if not stop.wait(DISCOVER_WARMUP_RETRY_S):',
+            '                        continue',
+            "                logging.info('a receiver at %s does not answer yet: %s', peer.address, error)",
+            '                found = False',
+            "                if not stop.is_set() and ('10061' in err_s or 'refused' in err_s):",
+            "                    pulsed = bool(self.repulse_beacon('refused'))",
+            '                break',
+            '        with self._lock:',
+            '            peer.probing = False',
+            '            # None is a receiver that keeps its name for those it knows, or',
+            '            # would not have our certificate at all.',
+            '            peer.shy = found is None',
+            '            pause = (UNWILLING_PAUSE_SECONDS if peer.shy else',
+            '                     (REPULSE_PROBE_WAIT_S if pulsed else PROBE_PAUSE_SECONDS))',
+            '            peer.next_probe = time.monotonic() + pause',
+            '            still_there = self._peers.get(key) is peer and not stop.is_set()',
+            '            if found and still_there:',
+            '                peer.name, peer.model = found',
+        ]),
+    ),
+], 'DISCOVER_WARMUP_RETRY_S = 0.15', 'fast /Discover warmup retry and BLE probe alignment')
+
