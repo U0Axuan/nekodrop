@@ -183,9 +183,9 @@ public sealed class Settings
         }
         catch (Exception) { }
         var fresh = new Settings();
-        // On an AC 3165 Quick Share-only install, make the already-implemented
-        // Android protocol ready on first launch; a saved user choice still wins.
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "quickshare-only"))) fresh.QuickShareOn = true;
+        // On an AC 3165 LAN-share-only install, enable Xiaomi Share by default.
+        // The installer includes its module and opens the one-time account setup.
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "lan-share-only"))) fresh.XiaomiShareOn = true;
         Modules.Apply(fresh);
         return fresh;
     }
