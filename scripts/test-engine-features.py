@@ -21,9 +21,61 @@ sys.path.insert(0, sys.argv[1])
 del sys.argv[1]
 
 import engine  # noqa: E402
+import mdns  # noqa: E402
 import receiver  # noqa: E402
 import sender  # noqa: E402
 import transfer  # noqa: E402
+
+
+class MdnsLinkRecoveryTests(unittest.TestCase):
+    @staticmethod
+    def link_error(code):
+        error = OSError('interface unavailable')
+        error.winerror = code
+        return error
+
+    def test_browser_stops_io_on_dead_interface_and_recovers(self):
+        old, fresh = mock.Mock(), mock.Mock()
+        old.sendto.side_effect = self.link_error(10065)
+        fresh.recvfrom.side_effect = TimeoutError
+        clock = SimpleNamespace(now=100.0)
+        with mock.patch.object(mdns, 'open_socket', side_effect=[old, self.link_error(10049), fresh]) as opened, \
+                mock.patch.object(mdns.time, 'monotonic', side_effect=lambda: clock.now), \
+                mock.patch.object(mdns.time, 'sleep') as sleep:
+            browser = mdns.Browser('_airdrop._tcp.local', 2, own_address='fe80::1')
+            self.assertEqual(browser.poll(), {})
+            self.assertTrue(browser.link_faulted)
+            for _ in range(10):
+                self.assertEqual(browser.poll(), {})
+            sleep.assert_called_with(mdns.QUERY_PERIOD_S)
+            old.sendto.assert_called_once()
+            old.recvfrom.assert_not_called()
+            self.assertEqual(opened.call_count, 1)
+            clock.now = 101.0
+            self.assertEqual(browser.poll(), {})
+            self.assertEqual(opened.call_count, 2)
+            clock.now = 102.0
+            browser.poll()
+            self.assertEqual(opened.call_count, 2)
+            clock.now = 103.0
+            browser.poll()
+            self.assertEqual(opened.call_count, 3)
+            self.assertFalse(browser.link_faulted)
+            old.close.assert_called_once()
+            fresh.sendto.assert_called_once()
+            browser.close()
+            fresh.close.assert_called_once()
+
+    def test_announce_does_not_send_goodbye_on_faulted_route(self):
+        sock = mock.Mock()
+        sock.sendto.side_effect = self.link_error(10051)
+        with mock.patch.object(mdns, 'open_socket', return_value=sock):
+            announcer = mdns.Announcer(mock.Mock(), 2)
+            announcer.thread = mock.Mock()
+            announcer._send(b'present')
+            announcer.stop()
+        sock.sendto.assert_called_once()
+        sock.close.assert_called_once()
 
 
 class ChunkedBodyTests(unittest.TestCase):

@@ -781,7 +781,7 @@ if '_own_address' not in text:
 # own announcements never went out and no iPhone listed it.  A few failed sends
 # in a row now reopen the socket on the same interface (at most every 10 s).
 text = mdns.read_text(encoding='utf-8')
-if 'def _reopen_after_failures(' not in text:
+if 'def _reopen_after_failures(' not in text and 'def _mdns_link_failure(' not in text:
     reopen_pairs = [
         (
             'class Announcer:\n',
@@ -839,6 +839,163 @@ if 'def _reopen_after_failures(' not in text:
         text = text.replace(old, new, 1)
     mdns.write_text(text, encoding='utf-8')
     print('mdns.py: reopen the socket after repeated send failures')
+
+# #431: the interface can become unusable before a link-down notification
+# arrives. Back off both sockets (not just reopen attempts) and stop probing
+# the old peers until the socket can send or receive on that interface again.
+text = mdns.read_text(encoding='utf-8')
+if 'def _mdns_link_failure(' not in text:
+    start = text.index('REOPEN_AFTER_FAILURES = 3\n')
+    end = text.index('class Announcer:\n', start)
+    text = text[:start] + '''MDNS_LINK_ERRORS = (10049, 10050, 10051, 10065)
+MDNS_RETRY_MAX_S = 8.0
+
+
+def _mdns_link_failure(owner, error, *, already_retrying=False):
+    if not already_retrying and getattr(error, 'winerror', None) not in MDNS_LINK_ERRORS:
+        return False
+    previous = getattr(owner, '_mdns_retry_delay', 0.0)
+    delay = min(previous * 2 if previous else 1.0, MDNS_RETRY_MAX_S)
+    owner._mdns_retry_delay = delay
+    owner._mdns_retry_at = time.monotonic() + delay
+    if not previous:
+        logging.warning('mdns: interface %d unavailable; pausing discovery: %s',
+                        owner.interface_index, error)
+    return True
+
+
+def _mdns_link_works(owner):
+    if getattr(owner, '_mdns_retry_delay', 0.0):
+        logging.info('mdns: interface %d is responding again', owner.interface_index)
+        owner._mdns_retry_delay = 0.0
+        owner._mdns_retry_at = None
+
+
+def _mdns_retry_socket(owner, timeout, wait):
+    due = getattr(owner, '_mdns_retry_at', None)
+    if due is None:
+        return True
+    remaining = due - time.monotonic()
+    if remaining > 0:
+        wait(min(remaining, QUERY_PERIOD_S))
+        return False
+    fresh = None
+    try:
+        fresh = open_socket(owner.interface_index)
+        fresh.settimeout(timeout)
+    except OSError as error:
+        if fresh is not None:
+            fresh.close()
+        _mdns_link_failure(owner, error, already_retrying=True)
+        return False
+    old, owner.sock = owner.sock, fresh
+    old.close()
+    # Keep the accumulated delay until IO succeeds; merely opening a socket
+    # does not mean this interface has a usable route.
+    owner._mdns_retry_at = None
+    return True
+
+
+''' + text[end:]
+    mdns_backoff_pairs = [
+        (
+            '    def poll(self):\n',
+            '    @property\n'
+            '    def link_faulted(self):\n'
+            "        return bool(getattr(self, '_mdns_retry_delay', 0.0))\n\n"
+            '    def poll(self):\n',
+        ),
+        (
+            '        if time.monotonic() - self._last_asked >= QUERY_PERIOD_S:\n',
+            '        if not _mdns_retry_socket(self, QUERY_PERIOD_S, time.sleep):\n'
+            '            return {}\n'
+            '        if time.monotonic() - self._last_asked >= QUERY_PERIOD_S:\n',
+        ),
+        (
+            "                self._send_failures = 0\n"
+            "            except OSError as error:\n"
+            "                logging.warning('mdns: query failed: %s', error)\n"
+            '                _reopen_after_failures(self, error, QUERY_PERIOD_S)\n',
+            '                _mdns_link_works(self)\n'
+            '            except OSError as error:\n'
+            '                if _mdns_link_failure(self, error):\n'
+            '                    return {}\n'
+            "                logging.warning('mdns: query failed: %s', error)\n",
+        ),
+        (
+            "        except OSError as error:\n"
+            "            logging.warning('mdns: receive failed: %s', error)\n"
+            "            time.sleep(MIN_REPLY_GAP_S)\n"
+            "            return self.instances.located()\n",
+            "        except OSError as error:\n"
+            "            if _mdns_link_failure(self, error):\n"
+            "                return {}\n"
+            "            logging.warning('mdns: receive failed: %s', error)\n"
+            "            time.sleep(MIN_REPLY_GAP_S)\n"
+            "            return self.instances.located()\n",
+        ),
+        (
+            "            self.heard += bool(response_records(packet))\n",
+            "            _mdns_link_works(self)\n"
+            "            self.heard += bool(response_records(packet))\n",
+        ),
+        (
+            '        try:\n'
+            '            self.sock.sendto(packet, target)\n'
+            '            self._send_failures = 0\n'
+            '        except OSError as error:\n'
+            "            logging.warning('mdns: send failed: %s', error)\n"
+            '            _reopen_after_failures(self, error, ANNOUNCE_PERIOD_S)\n',
+            "        if getattr(self, '_mdns_retry_at', None) is not None:\n"
+            '            return\n'
+            '        try:\n'
+            '            self.sock.sendto(packet, target)\n'
+            '            _mdns_link_works(self)\n'
+            '        except OSError as error:\n'
+            '            if not self.stopping.is_set() and not _mdns_link_failure(self, error):\n'
+            "                logging.warning('mdns: send failed: %s', error)\n",
+        ),
+        (
+            "        except OSError as error:\n"
+            '            if not self.stopping.is_set():\n'
+            "                logging.warning('mdns: receive failed: %s', error)\n"
+            "                time.sleep(MIN_REPLY_GAP_S)\n"
+            "            return False\n",
+            "        except OSError as error:\n"
+            "            if not self.stopping.is_set() and not _mdns_link_failure(self, error):\n"
+            "                logging.warning('mdns: receive failed: %s', error)\n"
+            "                self.stopping.wait(MIN_REPLY_GAP_S)\n"
+            "            return False\n",
+        ),
+        (
+            "        names = self.service.names()\n",
+            "        _mdns_link_works(self)\n"
+            "        names = self.service.names()\n",
+        ),
+        (
+            "        while not self.stopping.is_set():\n"
+            "            now = time.monotonic()\n",
+            "        while not self.stopping.is_set():\n"
+            "            if not _mdns_retry_socket(self, ANNOUNCE_PERIOD_S, self.stopping.wait):\n"
+            "                continue\n"
+            "            now = time.monotonic()\n",
+        ),
+        (
+            "                self._send(announcement)\n"
+            "                last_announce = now\n"
+            "            asked = self._asked()\n",
+            "                self._send(announcement)\n"
+            "                last_announce = now\n"
+            "                if getattr(self, '_mdns_retry_at', None) is not None:\n"
+            "                    continue\n"
+            "            asked = self._asked()\n",
+        ),
+    ]
+    for old, new in mdns_backoff_pairs:
+        if text.count(old) != 1:
+            sys.exit(f'mdns.py interface retry: {old[:60]!r} moved; update patch-engine.py')
+        text = text.replace(old, new, 1)
+    mdns.write_text(text, encoding='utf-8')
 
 # Link sharing & media format support:
 # - Extract http(s) URLs from AirDrop Ask Items even when an app (e.g. Bilibili,
@@ -2955,3 +3112,13 @@ _hook('engine.py', [
     ),
 ], 'DISCOVER_WARMUP_RETRY_S = 0.15', 'fast /Discover warmup retry and BLE probe alignment')
 
+text = engine.read_text(encoding='utf-8')
+if "getattr(browser, 'link_faulted', False)" not in text:
+    old = '''                        self._reconcile(browser.instances.devices(PEER_SILENCE_SECONDS),
+                                        scope, stop)'''
+    new = '''                        peers = ({} if getattr(browser, 'link_faulted', False) is True
+                                 else browser.instances.devices(PEER_SILENCE_SECONDS))
+                        self._reconcile(peers, scope, stop)'''
+    if text.count(old) != 1:
+        sys.exit('engine.py interface retry: peer reconciliation moved; update patch-engine.py')
+    engine.write_text(text.replace(old, new, 1), encoding='utf-8')
