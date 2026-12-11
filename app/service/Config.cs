@@ -115,8 +115,8 @@ public sealed class ServiceConfig
     public Guid? StationTapId { get; set; }
     /// <summary>
     /// The user's manual choice when the card is not recognized by its ID
-    /// (Settings, "Wi-Fi card"): its PCI hardware ID ("PCI\VEN_xxxx&amp;DEV_yyyy")
-    /// and a CardCatalog.ManualModels key; both "" for automatic.
+    /// (Settings, "Wi-Fi card"): its hardware ID ("PCI\VEN_xxxx&amp;DEV_yyyy" or
+    /// "USB\VID_xxxx&amp;PID_yyyy") and a CardCatalog.ManualModels key; both "" for automatic.
     /// </summary>
     public string ManualCard { get; set; } = "";
     public string ManualModel { get; set; } = "";

@@ -24,19 +24,20 @@ public sealed record AdapterCapabilities(bool SupportsConcurrentWifi, bool Suppo
 }
 
 /// <summary>
-/// One PCI device nekodrop knows: who makes it, which radio drives it, what it
-/// can do, which register-proxy INF takes it, and how the vendor's own driver
-/// is told apart from the proxy when the card is given back.
+/// One Wi-Fi adapter nekodrop knows, on PCI or USB: who makes it, which radio
+/// drives it, what it can do, which nekodrop INF takes it, and how the vendor's
+/// own driver is told apart from that INF when the card is given back.
 /// </summary>
-/// <param name="VendorId">PCI vendor ID, four upper-case hex digits ("8086")</param>
-/// <param name="DeviceId">PCI device ID, four upper-case hex digits ("43F0")</param>
+/// <param name="VendorId">PCI vendor ID or USB VID, four upper-case hex digits ("8086", "2357")</param>
+/// <param name="DeviceId">PCI device ID or USB PID, four upper-case hex digits ("43F0", "0150")</param>
 /// <param name="VendorName">for logs and messages ("Intel's INF is not known")</param>
 /// <param name="FamilyName">the chip family, for logs and --status ("AX200")</param>
 /// <param name="Chip">its chip family: which chip module (Radio/RadioBackends.cs) and vendor backend drive it</param>
 /// <param name="Capabilities">what the service may ask of it (mode, radio options, kernel driver, BAR)</param>
-/// <param name="ProxyInfName">the register proxy's INF in the install folder's driver\ directory</param>
-/// <param name="ProxyService">the service a card bound to the proxy runs under</param>
-/// <param name="ProxyProvider">the Provider in the proxy's INF: how it is told apart once Windows renamed it oemNN.inf</param>
+/// <param name="ProxyInfName">nekodrop's INF for the card in the install folder's driver\ directory
+/// (the register proxy on PCI, WinUSB on USB)</param>
+/// <param name="ProxyService">the service a card bound to that INF runs under</param>
+/// <param name="ProxyProvider">the Provider in that INF: how it is told apart once Windows renamed it oemNN.inf</param>
 /// <param name="VendorProviderPatterns">substrings of the vendor driver's ProviderName (OEM repackages included)</param>
 /// <param name="Active">false: listed for diagnostics and the self-test only, never taken</param>
 public sealed record AdapterProfile(string VendorId, string DeviceId, string VendorName, string FamilyName,
@@ -44,8 +45,11 @@ public sealed record AdapterProfile(string VendorId, string DeviceId, string Ven
                                     string ProxyInfName, string ProxyService, string ProxyProvider,
                                     string[] VendorProviderPatterns, bool Active, string? RadioFamily = null)
 {
+    /// <summary>The bus the card sits on: "PCI" (register proxy) or "USB" (WinUSB).</summary>
+    public string Bus { get; init; } = CardCatalog.PciBus;
+
     /// <summary>The hardware ID Windows binds a driver to (UpdateDriverForPlugAndPlayDevices).</summary>
-    public string HardwareId => $"PCI\\VEN_{VendorId}&DEV_{DeviceId}";
+    public string HardwareId => CardCatalog.HardwareIdOf(Bus, VendorId, DeviceId);
 
     /// <summary>The proxy INF's name without extension, as found inside a renamed oemNN.inf (issue #12).</summary>
     public string ProxyInfStem => Path.GetFileNameWithoutExtension(ProxyInfName);
@@ -62,12 +66,19 @@ public sealed record AdapterProfile(string VendorId, string DeviceId, string Ven
 /// </summary>
 public static class CardCatalog
 {
+    /// <summary>The buses a card can sit on; every profile and ID parser names one of these.</summary>
+    public const string PciBus = "PCI", UsbBus = "USB";
+
     // nekodrop's one register proxy (driver/regproxy): selects the largest
     // memory BAR (>= 8 KiB) so it covers both Intel (8 KiB BAR0) and
     // Realtek RTL8852CE (1 MiB BAR2).
     const string ProxyInf = "winawdl_regproxy.inf";
     const string ProxyService = "WUDFRd";
     const string ProxyProvider = "winairdrop project";
+    // The USB adapter's function driver: Windows' own WinUSB (winusb.sys), which
+    // exposes the device to user mode instead of mapping a register BAR.
+    const string UsbProxyInf = "nekodrop_winusb.inf";
+    const string UsbProxyService = "WinUSB";
     // Killer (Rivet Networks) cards are Intel chips with Intel's driver repackaged.
     static readonly string[] IntelProviders = ["Intel", "Killer", "Rivet Networks"];
     // Intel BE200 (Bz/Gl, Wi-Fi 7, FM radio): concurrent Wi-Fi via late_listener
@@ -84,6 +95,8 @@ public static class CardCatalog
     /* MT7927: the MT7925 radio with the MT7927's rings and bands; no station yet, so on demand. */
     static readonly AdapterCapabilities Mt7927Caps = new(false, false, false, false, 0x200000, StationOn24GHz: false);
     static readonly AdapterCapabilities Rtw89Caps = new(false, false, false, false, 0x100000);
+    /* RTL8832CU (USB): monitor and inject only, and WinUSB maps no register BAR. */
+    static readonly AdapterCapabilities RtlUsbCaps = new(false, false, false, false, 0);
     static readonly string[] MediaTekProviders = ["MediaTek"];
     /* Same Connac2 / mt7921 family as MT7902: 2.4 GHz ACKed TX is unverified on
      * MT7922, so Concurrent Wi-Fi stays 5 GHz only. MT7921 (7961 / RZ608) runs
@@ -173,6 +186,10 @@ public static class CardCatalog
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
         new AdapterProfile("14C3", "0608", "MediaTek", "MT7921 (RZ608)", ChipKind.Mt792x, MtkRadioOnDemandCaps,
             ProxyInf, ProxyService, ProxyProvider, MtkRadioProviders, Active: true),
+        // TP-Link RTL8832CU (USB, C8852C die): the RTL8852 devourer radio over WinUSB
+        // (nekodrop-radio-rtl.exe --usb 2357:0150). On demand only, and no BAR to map.
+        new AdapterProfile("2357", "0150", "TP-Link", "RTL8832CU (USB)", ChipKind.Rtl8852Usb, RtlUsbCaps,
+            UsbProxyInf, UsbProxyService, ProxyProvider, ["Realtek", "TP-Link"], Active: true) { Bus = UsbBus },
     ];
 
     /// <summary>The cards the service takes.</summary>
@@ -184,15 +201,40 @@ public static class CardCatalog
     /// in any case. The device ID must end at '&amp;', '\' or the end, so
     /// "DEV_43F01" is not "DEV_43F0".
     /// </summary>
-    public static bool TryParsePciId(string instanceId, out string vendorId, out string deviceId)
+    public static bool TryParsePciId(string instanceId, out string vendorId, out string deviceId) =>
+        TryParseId(instanceId, "PCI\\VEN_", "&DEV_", out vendorId, out deviceId);
+
+    /// <summary>
+    /// Reads the VID and PID from a USB PnP instance or hardware ID
+    /// ("USB\VID_2357&amp;PID_0150\00e04c000001"), in any case, with the same
+    /// four-hex-digit boundary as PCI: "PID_01501" is not "PID_0150".
+    /// </summary>
+    public static bool TryParseUsbId(string instanceId, out string vendorId, out string deviceId) =>
+        TryParseId(instanceId, "USB\\VID_", "&PID_", out vendorId, out deviceId);
+
+    /// <summary>The bus ("PCI" or "USB") and IDs of a PnP instance or hardware ID; false for any other bus.</summary>
+    public static bool TryParseBusId(string instanceId, out string bus, out string vendorId, out string deviceId)
+    {
+        if (TryParsePciId(instanceId, out vendorId, out deviceId)) { bus = PciBus; return true; }
+        if (TryParseUsbId(instanceId, out vendorId, out deviceId)) { bus = UsbBus; return true; }
+        bus = "";
+        return false;
+    }
+
+    /// <summary>The hardware ID Windows binds a driver to: "PCI\VEN_8086&amp;DEV_43F0" or "USB\VID_2357&amp;PID_0150".</summary>
+    public static string HardwareIdOf(string bus, string vendorId, string deviceId) =>
+        bus == UsbBus ? $"USB\\VID_{vendorId}&PID_{deviceId}" : $"PCI\\VEN_{vendorId}&DEV_{deviceId}";
+
+    static bool TryParseId(string instanceId, string vendorPrefix, string devicePrefix, out string vendorId, out string deviceId)
     {
         vendorId = deviceId = "";
-        const string pci = "PCI\\VEN_", dev = "&DEV_";
         var s = instanceId ?? "";
-        if (s.Length < pci.Length + 4 + dev.Length + 4 || !s.StartsWith(pci, StringComparison.OrdinalIgnoreCase)) return false;
-        var v = s.Substring(pci.Length, 4);
-        if (!IsHex4(v) || string.Compare(s, pci.Length + 4, dev, 0, dev.Length, StringComparison.OrdinalIgnoreCase) != 0) return false;
-        var at = pci.Length + 4 + dev.Length;
+        if (s.Length < vendorPrefix.Length + 4 + devicePrefix.Length + 4 ||
+            !s.StartsWith(vendorPrefix, StringComparison.OrdinalIgnoreCase)) return false;
+        var v = s.Substring(vendorPrefix.Length, 4);
+        if (!IsHex4(v) || string.Compare(s, vendorPrefix.Length + 4, devicePrefix, 0, devicePrefix.Length,
+                                         StringComparison.OrdinalIgnoreCase) != 0) return false;
+        var at = vendorPrefix.Length + 4 + devicePrefix.Length;
         var d = s.Substring(at, 4);
         if (!IsHex4(d)) return false;
         if (s.Length > at + 4 && s[at + 4] is not ('&' or '\\')) return false;
@@ -229,12 +271,12 @@ public static class CardCatalog
     /// <summary>Any listed profile, active or not (diagnostics and the self-test).</summary>
     public static AdapterProfile? Classify(string instanceId)
     {
-        if (!TryParsePciId(instanceId, out var vendor, out var device)) return null;
+        if (!TryParseBusId(instanceId, out var bus, out var vendor, out var device)) return null;
         if (MatchesPrefixId(instanceId, Ax201SofHrId)) return Ax201SofHr;
         if (MatchesPrefixId(instanceId, Ax201SofHr7A70Id)) return Ax201SofHr7A70;
         if (Ax211BzId.IsMatch(instanceId)) return Ax211Bz;
-        if (vendor == "8086" && device == "E440" && !MatchesPrefixId(instanceId, @"PCI\VEN_8086&DEV_E440&SUBSYS_00948086")) return null;
-        return AllProfiles.FirstOrDefault(profile => profile.VendorId == vendor && profile.DeviceId == device);
+        if (bus == PciBus && vendor == "8086" && device == "E440" && !MatchesPrefixId(instanceId, @"PCI\VEN_8086&DEV_E440&SUBSYS_00948086")) return null;
+        return AllProfiles.FirstOrDefault(profile => profile.Bus == bus && profile.VendorId == vendor && profile.DeviceId == device);
     }
 
     /// <summary>
@@ -274,7 +316,13 @@ public static class CardCatalog
     /// <summary>One model the user can pick when a card is not recognized by its ID.</summary>
     /// <param name="Key">stored in service.json and passed to the radio as --family (Intel)</param>
     public sealed record ManualModel(string Key, string Name, string VendorId, ChipKind Chip,
-                                     AdapterCapabilities Capabilities, string[] VendorProviderPatterns);
+                                     AdapterCapabilities Capabilities, string[] VendorProviderPatterns)
+    {
+        /// <summary>The bus the model's cards sit on: "PCI" or "USB".</summary>
+        public string Bus { get; init; } = PciBus;
+        /// <summary>The maker's name for logs, where it is not the chip vendor's ("TP-Link"); "" derives it from the ID.</summary>
+        public string VendorName { get; init; } = "";
+    }
 
     static readonly AdapterCapabilities RealtekCaps = new(false, false, false, false, 0x10000);
 
@@ -297,26 +345,30 @@ public static class CardCatalog
         new("mt7925", "MediaTek MT7925", "14C3", ChipKind.Mt7925, Mt7925Caps, MediaTekProviders),
         new("mt7927", "MediaTek MT7927 (experimental)", "14C3", ChipKind.Mt7927, Mt7927Caps, MtkRadioProviders),
         new("mt7922", "MediaTek MT7922 / MT7921 (RZ616 / RZ608)", "14C3", ChipKind.Mt792x, MtkRadioCaps, MtkRadioProviders),
+        new("rtl8832cu", "TP-Link RTL8832CU (USB)", "2357", ChipKind.Rtl8852Usb, RtlUsbCaps, ["Realtek", "TP-Link"])
+            { Bus = UsbBus, VendorName = "TP-Link" },
     ];
 
     /// <summary>
     /// A profile for a card the user matched to a model by hand, or null when
-    /// the model is unknown or the card's vendor is not the model's.
+    /// the model is unknown or the card's bus or vendor is not the model's.
     /// </summary>
     public static AdapterProfile? ManualProfile(string instanceOrHardwareId, string modelKey)
     {
-        if (!TryParsePciId(instanceOrHardwareId, out var v, out var d)) return null;
+        if (!TryParseBusId(instanceOrHardwareId, out var bus, out var v, out var d)) return null;
         var m = ManualModels.FirstOrDefault(x => x.Key == modelKey);
-        if (m is null || m.VendorId != v || (m.Key == "mt7925" && d is not ("7925" or "0717"))) return null;
+        if (m is null || m.Bus != bus || m.VendorId != v || (m.Key == "mt7925" && d is not ("7925" or "0717"))) return null;
         if (m.Key == "mt7927" && d is not ("7927" or "6639" or "0738")) return null;
         if (m.Chip == ChipKind.Rtw89 && d != "8922") return null;
         // An MT7925 or MT7927 picked as its MT7902 sibling still runs its own path (same daemon, --mt7925 / --mt7927).
         var chip = m.Chip == ChipKind.Mt7902 && d is "7925" or "0717" ? ChipKind.Mt7925
                  : m.Chip == ChipKind.Mt7902 && d is "7927" or "6639" or "0738" ? ChipKind.Mt7927 : m.Chip;
         var caps = chip == ChipKind.Mt7927 ? Mt7927Caps : m.Capabilities;
-        return new AdapterProfile(v, d, v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" }, m.Name + " (chosen in settings)", chip,
-                                  caps, ProxyInf, ProxyService, ProxyProvider, m.VendorProviderPatterns,
-                                  Active: true, RadioFamily: m.Chip == ChipKind.Iwx ? m.Key : null);
+        var vendorName = m.VendorName != "" ? m.VendorName : v switch { "8086" => "Intel", "14C3" => "MediaTek", _ => "Realtek" };
+        var (inf, service) = bus == UsbBus ? (UsbProxyInf, UsbProxyService) : (ProxyInf, ProxyService);
+        return new AdapterProfile(v, d, vendorName, m.Name + " (chosen in settings)", chip,
+                                  caps, inf, service, ProxyProvider, m.VendorProviderPatterns,
+                                  Active: true, RadioFamily: m.Chip == ChipKind.Iwx ? m.Key : null) { Bus = bus };
     }
 
     /// <summary>
@@ -351,6 +403,7 @@ public static class CardCatalog
         {
             (ChipKind.Iwx, new() { Stop = RadioStop.QuitCheckExit, EarlyFirmwareFault = true }),
             (ChipKind.Rtl8852, new() { Stop = RadioStop.ExitsOnPipeClose }),
+            (ChipKind.Rtl8852Usb, new() { Stop = RadioStop.ExitsOnPipeClose }),
             (ChipKind.Rtw89, new() { Stop = RadioStop.QuitCheckExit }),
             (ChipKind.Mt7902, new() { SingleStream = true }),
             (ChipKind.Mt7925, new() { PanelHints = true, RestoreDriverOnFailedStart = true, PassiveChannelFallback = false,
@@ -370,10 +423,11 @@ public static class CardCatalog
               "chip start channels");
 
         // The Intel IDs checked below, plus the Ma AX211 (7E40), BE200, RTL8852CE, RTL8852BE (B852/B85B),
-        // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), four MT7922/MT7921 IDs and three MT7927 IDs: 33 active profiles.
+        // RTL8922AE, MT7902, MT7925 and its RZ717 ID (#195), four MT7922/MT7921 IDs, three MT7927 IDs
+        // and the RTL8832CU USB adapter: 34 active profiles.
         string[] intel = ["43F0", "A0F0", "02F0", "06F0", "34F0", "3DF0", "4DF0",
                           "2723", "2725", "7A70", "7AF0", "51F0", "51F1", "54F0", "7F70", "7740", "A840", "7E40", "E440"];
-        Check(ActiveProfiles.Count == intel.Length + 15, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 15}");
+        Check(ActiveProfiles.Count == intel.Length + 16, $"{ActiveProfiles.Count} active profiles, expected {intel.Length + 16}");
         Check(AllProfiles.Count == ActiveProfiles.Count, $"{AllProfiles.Count} total profiles, expected {ActiveProfiles.Count}");
         foreach (var dev in intel)
         {
@@ -412,6 +466,19 @@ public static class CardCatalog
         Check(!TryParsePciId("PCI\\VEN_8086&SUBSYS_00748086", out _, out _), "ID without DEV_ parsed");
         Check(!TryParsePciId("USB\\VID_0BDA&PID_8812\\1", out _, out _), "USB ID parsed");
         Check(!TryParsePciId("", out _, out _), "empty ID parsed");
+        Check(TryParseUsbId("usb\\vid_2357&pid_0150\\00e04c000001", out var uv, out var ud) && uv == "2357" && ud == "0150",
+              "lower-case USB instance ID not parsed");
+        Check(TryParseUsbId("USB\\VID_2357&PID_0150", out _, out _), "bare USB hardware ID not parsed");
+        Check(TryParseUsbId("USB\\VID_2357&PID_0150&MI_00", out _, out _), "USB hardware ID ending in '&' not parsed");
+        Check(!TryParseUsbId("USB\\VID_2357&PID_01501", out _, out _), "five-digit PID parsed");
+        Check(!TryParseUsbId("USB\\VID_2357&PID_015", out _, out _), "three-digit PID parsed");
+        Check(!TryParseUsbId("USB\\VID_23G7&PID_0150", out _, out _), "non-hex VID parsed");
+        Check(!TryParseUsbId("USB\\VID_2357&REV_0150", out _, out _), "USB ID without PID_ parsed");
+        Check(!TryParseUsbId("PCI\\VEN_8086&DEV_43F0", out _, out _), "PCI ID parsed as USB");
+        Check(TryParseBusId(@"USB\VID_2357&PID_0150\1", out var ub, out _, out _) && ub == UsbBus, "USB bus not reported");
+        Check(TryParseBusId(@"PCI\VEN_8086&DEV_43F0", out var pb, out _, out _) && pb == PciBus, "PCI bus not reported");
+        Check(!TryParseBusId(@"ACPI\PNP0A08\0", out _, out _, out _) && !TryParseBusId("", out _, out _, out _),
+              "another bus parsed");
 
         const string sofHrId = @"PCI\VEN_8086&DEV_7AF0&SUBSYS_00748086";
         var sofHr = MatchActive(sofHrId + @"&REV_11\3&1");
@@ -592,6 +659,58 @@ public static class CardCatalog
         Check(mr89 is { Chip: ChipKind.Rtw89, RadioFamily: null }, "manual rtl8922ae profile");
         Check(ManualProfile(@"PCI\VEN_10EC&DEV_C852", "rtl8922ae") is null, "manual rtl8922ae rejects other Realtek device IDs");
 
+        // Built-in TP-Link RTL8832CU (USB 2357:0150): active, the devourer radio over WinUSB,
+        // on demand only, no register BAR, and --usb vid:pid on every launch.
+        const string usbId = "USB\\VID_2357&PID_0150\\00e04c000001";
+        var usb = MatchActive(usbId);
+        if (usb is null) fail.Add("2357:0150 (USB) is not active");
+        else
+        {
+            Check(Classify(usbId) == usb, "2357:0150 Classify and MatchActive disagree");
+            Check(MatchActive("usb\\vid_2357&pid_0150\\00e04c000001") == usb, "lower-case 2357:0150 not taken");
+            Check(MatchActive(@"USB\VID_2357&PID_0150") == usb, "bare USB hardware ID not taken");
+            Check(usb.Bus == UsbBus && usb.HardwareId == "USB\\VID_2357&PID_0150", $"2357:0150 hardware ID {usb.HardwareId}");
+            Check(usb.VendorName == "TP-Link" && usb.FamilyName == "RTL8832CU (USB)" && usb.Chip == ChipKind.Rtl8852Usb,
+                  $"2357:0150 vendor {usb.VendorName} family {usb.FamilyName} backend {usb.Chip}");
+            Check(usb.Capabilities == RtlUsbCaps && !usb.Capabilities.SupportsConcurrentWifi && !usb.Capabilities.SupportsFastSend &&
+                  !usb.Capabilities.SupportsAggregate && !usb.Capabilities.SupportsKernelDriver && usb.Capabilities.MinBarBytes == 0,
+                  $"2357:0150 capabilities {usb.Capabilities}");
+            Check(usb.ProxyInfName == "nekodrop_winusb.inf" && usb.ProxyInfStem == "nekodrop_winusb" &&
+                  usb.ProxyService == "WinUSB" && usb.ProxyProvider == "winairdrop project",
+                  $"2357:0150 INF {usb.ProxyInfName}, service {usb.ProxyService}");
+            Check(EffectiveMode(NetMode.Concurrent, usb.Capabilities) == NetMode.OnDemand, "2357:0150 Concurrent not forced to OnDemand");
+            Check(EffectiveMode(NetMode.OnDemand, usb.Capabilities) == NetMode.OnDemand, "2357:0150 OnDemand changed");
+            Check(EffectiveMode(NetMode.Off, usb.Capabilities) == NetMode.Off, "2357:0150 Off changed");
+            Check(SupportedOptions(usb) == RadioOptions.HighThroughput, "2357:0150 supported options");
+            Check(IsVendorProviderMatch(usb, "Realtek Semiconductor Corp."), "2357:0150 Realtek provider not matched");
+            Check(IsVendorProviderMatch(usb, "TP-Link Technologies Co., Ltd."), "2357:0150 TP-Link provider not matched");
+            Check(!IsVendorProviderMatch(usb, "Intel"), "Intel provider matched as the USB adapter's");
+            Check(!IsVendorProviderMatch(usb, "winairdrop project"), "proxy provider matched as the USB adapter's");
+            Check(SameLaunch(BuildRadioLaunch(usb, 6, false, "", null, false, false),
+                             "nekodrop-radio-rtl.exe", "6", "--width", "20", "--usb", "2357:0150"),
+                  "USB ch 6 launch args");
+            Check(SameLaunch(BuildRadioLaunch(usb, 149, true, "JP", @"C:\run\sta.conf", true, true, true, true, highThroughput: true),
+                             "nekodrop-radio-rtl.exe", "149", "--width", "80", "--usb", "2357:0150"),
+                  "USB launch args must strip every Intel flag and keep --usb");
+            Check(BuildRadioLaunch(usb, 149, false, "JP", null, true, false, highThroughput: true).AwdlHe80Override is null,
+                  "USB high throughput must reach awdld only");
+        }
+        // The USB model by hand, and the bus boundary in both directions.
+        var musb = ManualProfile(@"USB\VID_2357&PID_0150", "rtl8832cu");
+        Check(musb is { Bus: UsbBus, Chip: ChipKind.Rtl8852Usb, RadioFamily: null, VendorName: "TP-Link" } &&
+              musb.HardwareId == "USB\\VID_2357&PID_0150" && musb.ProxyInfName == "nekodrop_winusb.inf" &&
+              musb.ProxyService == "WinUSB" && musb.Capabilities == RtlUsbCaps &&
+              SameLaunch(BuildRadioLaunch(musb, 44, false, "", null, false, false),
+                         "nekodrop-radio-rtl.exe", "44", "--width", "80", "--usb", "2357:0150"),
+              "manual rtl8832cu profile");
+        Check(ManualProfile(@"USB\VID_2357&PID_9999", "rtl8832cu") is { Chip: ChipKind.Rtl8852Usb },
+              "manual rtl8832cu on another TP-Link PID");
+        Check(ManualProfile(@"USB\VID_0BDA&PID_8812", "rtl8832cu") is null, "another vendor's USB adapter accepted");
+        Check(ManualProfile(@"PCI\VEN_2357&DEV_0150", "rtl8832cu") is null, "a PCI ID accepted for the USB model");
+        Check(ManualProfile(@"USB\VID_2357&PID_0150", "rtl8852ce") is null, "a PCI model accepted for a USB card");
+        Check(MatchActive(@"PCI\VEN_2357&DEV_0150") is null && MatchActive(@"USB\VID_10EC&PID_C852") is null,
+              "an ID matched on the wrong bus");
+
         // Built-in MediaTek MT7902: active, Mt76 backend, Concurrent kept; the station
         // config and the country go to the radio, no Intel option does.
         var mt = MatchActive("PCI\\VEN_14C3&DEV_7902&SUBSYS_60401A3B&REV_00\\6&1");
@@ -725,6 +844,18 @@ public static class CardCatalog
                   @"C:\Windows\INF\oem16.inf", "driver-store fallback did not prefer the newest INF");
         }
 
+        // The same fallback for the USB adapter: the vendor's Net INF naming its USB ID, never nekodrop's WinUSB INF.
+        {
+            var pusb = Classify(@"USB\VID_2357&PID_0150")!;
+            var t0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var rtlUsb = "[Version]\r\nClass=Net\r\nProvider=%Realtek%\r\n[Realtek.NTamd64]\r\n%D%=I,USB\\VID_2357&PID_0150\r\n";
+            var oursUsb = "[Version]\nClass=Net\nProvider=\"winairdrop project\"\n; nekodrop_winusb\n%D%=I,USB\\VID_2357&PID_0150\n";
+            var pciOnly = "[Version]\nClass=Net\n[M]\n%D%=I,PCI\\VEN_10EC&DEV_C852\n";
+            Check(Card.PickVendorInf([(@"C:\Windows\INF\oem20.inf", rtlUsb, t0), (@"C:\Windows\INF\oem21.inf", oursUsb, t0.AddDays(9)),
+                                      (@"C:\Windows\INF\oem22.inf", pciOnly, t0.AddDays(9))], pusb) == @"C:\Windows\INF\oem20.inf",
+                  "USB driver-store fallback did not pick the adapter's vendor INF");
+        }
+
         // Every backend kind, profile and manual model has a registered radio backend.
         foreach (var k in Enum.GetValues<ChipKind>())
         {
@@ -733,7 +864,10 @@ public static class CardCatalog
                   RadioBackends.Vendor(k).Chips.Count(c => c.Kind == k) == 1, $"chip {k}: not exactly one module in its vendor's backend");
         }
         foreach (var p in AllProfiles)
-            Check(RadioBackends.Vendor(p.Chip).VendorId == p.VendorId, $"{p.VendorId}:{p.DeviceId} chip {p.Chip} is another vendor's");
+            // A USB adapter carries the brand's VID, which is not the chip maker's PCI vendor ID.
+            Check(p.Bus == UsbBus ? RadioBackends.Vendor(p.Chip).UsbVendorIds.Contains(p.VendorId)
+                                  : RadioBackends.Vendor(p.Chip).VendorId == p.VendorId,
+                  $"{p.VendorId}:{p.DeviceId} chip {p.Chip} is another vendor's");
 
         // Manual models: by vendor, Intel ones pass --family, Realtek none.
         var mq = ManualProfile("PCI\\VEN_8086&DEV_9999&SUBSYS_00748086\\3&1", "qu");
@@ -877,18 +1011,20 @@ public static class CardCatalog
         Check(!IsVendorProviderMatch(i, "Realtek Semiconductor Corp."), "Realtek provider matched as Intel's");
 
         // The list itself.
-        var dup = AllProfiles.GroupBy(p => p.VendorId + ":" + p.DeviceId).Where(g => g.Count() > 1).Select(g => g.Key).ToArray();
+        var dup = AllProfiles.GroupBy(p => p.Bus + ":" + p.VendorId + ":" + p.DeviceId).Where(g => g.Count() > 1).Select(g => g.Key).ToArray();
         Check(dup.Length == 0, "duplicate IDs: " + string.Join(", ", dup));
         foreach (var p in AllProfiles)
         {
             var key = $"{p.VendorId}:{p.DeviceId}";
             Check(IsHex4(p.VendorId) && p.VendorId == p.VendorId.ToUpperInvariant() &&
                   IsHex4(p.DeviceId) && p.DeviceId == p.DeviceId.ToUpperInvariant(), $"{key}: IDs must be four upper-case hex digits");
+            Check(p.Bus is PciBus or UsbBus, $"{key}: unknown bus {p.Bus}");
             Check(p.VendorName != "" && p.FamilyName != "" && p.ProxyInfName != "" && p.ProxyService != "" &&
                   p.ProxyProvider != "" && p.VendorProviderPatterns.Length > 0 && p.VendorProviderPatterns.All(s => s != ""),
                   $"{key}: empty field");
-            Check(p.Capabilities.MinBarBytes > 0, $"{key}: no minimum BAR");
-            Check(TryParsePciId(p.HardwareId, out var hv, out var hd) && hv == p.VendorId && hd == p.DeviceId,
+            // A PCI card needs a register BAR; WinUSB exposes none.
+            Check(p.Bus == UsbBus ? p.Capabilities.MinBarBytes == 0 : p.Capabilities.MinBarBytes > 0, $"{key}: minimum BAR");
+            Check(TryParseBusId(p.HardwareId, out var hb, out var hv, out var hd) && hb == p.Bus && hv == p.VendorId && hd == p.DeviceId,
                   $"{key}: hardware ID {p.HardwareId} does not parse back");
         }
         return fail;

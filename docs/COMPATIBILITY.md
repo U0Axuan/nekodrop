@@ -49,6 +49,14 @@ nekodrop drives the Wi-Fi chip directly from user mode so Windows can speak Appl
 | Realtek RTL8851BE | `B851` | On-Demand | 🚧 Planned (separate device ID; untested) |
 | Realtek RTL8852AE | `8852` | On-Demand | 🗓️ Planned |
 
+### Realtek USB (`devourer` backend, WinUSB takeover)
+
+The USB path does not use the PCIe register proxy: `nekodrop-radio-rtl.exe --usb 2357:0150` drives the C8852C die (the same silicon as the PCIe RTL8852CE) over libusb (WinUSB on Windows), with no BAR and no kernel driver. Binding WinUSB and taking the card need administrator rights; the card is offline while AirDrop has it and is handed back to the Realtek / TP-Link driver afterwards.
+
+| Card / Family | USB ID | Modes | Status |
+|---|---|---|---|
+| **Realtek RTL8832CU / RTL8852CU** (C8852C die) | `2357:0150` (TP-Link RTL8832CU, `USB\VID_2357&PID_0150`) | On-Demand only (WinUSB, administrator, offline while active) | 🧪 **Experimental**, built in (`nekodrop-radio-rtl.exe --usb 2357:0150`). Two-way AirDrop tested with an iPhone: PC→iPhone ~2.5 MB/s over 200 MB, iPhone→PC ~10 MB/s. TX rides the phone's AWDL channel hops, so speed varies with channel overlap. Gold once TX is stable and Wi-Fi hand-back is verified on a clean machine |
+
 ---
 
 ## MediaTek (`VEN_14C3`) — `mt76` (`nekodrop-radio-mt.exe`) & `mtkradio` (`nekodrop-radio-mtk.exe`)

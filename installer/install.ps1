@@ -112,6 +112,9 @@ $WifiChips = @{
   '14E4:4331' = @('bcm', 'Broadcom BCM4331')
   '14E4:4353' = @('bcm', 'Broadcom BCM43224')
   '14E4:4357' = @('bcm', 'Broadcom BCM43225')
+  # TP-Link USB adapters (Realtek silicon under TP-Link's own USB VID), driven
+  # over libusb/WinUSB. The RTL8832CU is the C8852C die the RTL backend runs.
+  '2357:0150' = @('supported-rtl-usb', 'TP-Link RTL8832CU (USB)')
 }
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
@@ -121,6 +124,7 @@ $WifiKinds = @{
   'supported-mt7927' = @('supported by nekodrop (experimental, on-demand AirDrop; built-in MediaTek MT7927 backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers. Please post a diagnostic report in an issue whether it works or not.')
   'supported-rtl' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8852BE/RTL8852CE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
   'supported-rtw89' = @('supported by nekodrop (on-demand AirDrop, built-in RTL8922AE backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the card only during AirDrop transfers.')
+  'supported-rtl-usb' = @('supported by nekodrop (on-demand AirDrop, USB WinUSB backend)', 'Windows keeps Wi-Fi normally; nekodrop takes the adapter only during AirDrop transfers.')
   'intel-fw'      = @('not supported: its firmware is not shipped upstream', 'nekodrop runs the Intel cards whose firmware ForbiddenItlwm ships (API 68); this one has none there.')
   'intel-be-exp'  = @('supported by nekodrop (experimental, Concurrent Wi-Fi beside AirDrop or on-demand, not yet run on a real card)', 'Joins Wi-Fi beside AirDrop or runs on demand while Windows keeps Wi-Fi. Please post a diagnostic report in an issue whether it works or not.')
   'intel-be211'   = @('not supported: Intel BE211 uses an unported WH radio', 'The BE211 needs different firmware from the BE201 despite sharing PCI ID 8086:A840.')
@@ -134,7 +138,7 @@ $WifiKinds = @{
   'other'         = @('not supported: unrecognized wireless adapter', '')
 }
 $WifiVendors = @{ '8086' = 'Intel'; '10EC' = 'Realtek'; '14C3' = 'MediaTek'; '17CB' = 'Qualcomm'; '168C' = 'Qualcomm Atheros'; '14E4' = 'Broadcom'
-                  '0BDA' = 'Realtek'; '0E8D' = 'MediaTek'; '148F' = 'MediaTek (Ralink)'; '0CF3' = 'Qualcomm Atheros'; '8087' = 'Intel' }
+                  '0BDA' = 'Realtek'; '0E8D' = 'MediaTek'; '148F' = 'MediaTek (Ralink)'; '0CF3' = 'Qualcomm Atheros'; '8087' = 'Intel'; '2357' = 'TP-Link' }
 
 # A840 covers both the ported FM radio and the unported BE211 WH radio.
 function Test-UnportedBe211([string]$InstanceId, [string]$FriendlyName) {
@@ -152,7 +156,14 @@ function Classify-WifiCard([string]$InstanceId, [string]$FriendlyName = '') {
   if ($id -match '^PCI\\VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})(?:&|\\|$)') { $vendor = $Matches[1]; $device = $Matches[2] }
   elseif ($id -match '^USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?:&|\\|$)') { $vendor = $Matches[1]; $device = $Matches[2] }
   $kind = 'other'; $chip = ''
-  if ($bus -eq 'USB') { $kind = 'usb' }
+  if ($bus -eq 'USB') {
+    # A USB adapter nekodrop drives (its ID is in the table with a supported
+    # kind); every other USB adapter stays unsupported.
+    $key = $vendor + ':' + $device
+    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*') {
+      $kind = $WifiChips[$key][0]; $chip = $WifiChips[$key][1]
+    } else { $kind = 'usb' }
+  }
   elseif ($bus -eq 'PCI' -and $vendor) {
     $key = $vendor + ':' + $device
     # 8086:7740 carries AX203, AX211 or a Wi-Fi 7 module; Intel's driver names it (#30).
@@ -180,14 +191,16 @@ function Classify-WifiCard([string]$InstanceId, [string]$FriendlyName = '') {
 # A known Wi-Fi chip by its PCI ID (supported or not).
 function Test-KnownWifiId([string]$InstanceId) {
   $c = Classify-WifiCard $InstanceId
+  if ($c.Bus -eq 'USB') { return ($c.Kind -like 'supported*') }
   if ($c.Bus -ne 'PCI') { return $false }
   return ($c.Kind -eq 'supported' -or $WifiChips.ContainsKey($c.VendorId + ':' + $c.DeviceId))
 }
 
 # ------------------------------------------------------ the refusal message
-# The supported-card check: exact Intel, Realtek and MediaTek IDs, with a 4-hex boundary so a
-# 5-digit device ID (e.g. DEV_43F01 or DEV_C8520) can never match.
-$SupportedCardPattern = '^PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))(?=&|\\|$)'
+# The supported-card check: exact Intel, Realtek, MediaTek and TP-Link USB IDs,
+# with a 4-hex boundary so a 5-digit device ID (e.g. DEV_43F01, DEV_C8520 or
+# PID_01500) can never match.
+$SupportedCardPattern = '^(?:PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))|USB\\VID_2357&PID_0150)(?=&|\\|$)'
 # 8086:7740 is the Arrow Lake CNVi slot. Which radio module sits on it (AX203
 # HR, AX211 GF, BE201/BE211 Wi-Fi 7) the radio only reads at bring-up, so the
 # card failed there with "unsupported card: Bz with RF type ..." (#30). Intel's
@@ -357,7 +370,7 @@ if ($SelfTest) {
   function Ascii([string]$s) { return ("$s" -cmatch '^[\x09\x0A\x0D\x20-\x7E]*$') }
 
   # Exact supported IDs with a 4-hex boundary.
-  if ($SupportedCardPattern -ne '^PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))(?=&|\\|$)') {
+  if ($SupportedCardPattern -ne '^(?:PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|B852|B85B|8922)|VEN_14C3&DEV_(7902|7961|0608|7922|0616|7925|0717|7927|6639|0738))|USB\\VID_2357&PID_0150)(?=&|\\|$)') {
     $fail += "supported-card pattern changed: $SupportedCardPattern"
   }
   foreach ($mtkDev in '7902', '7961', '0608', '7922', '0616') {
@@ -401,6 +414,22 @@ if ($SelfTest) {
     $rc = Classify-WifiCard $okRtw89
     if ($rc.Kind -ne 'supported-rtw89' -or $rc.Chip -ne 'Realtek RTL8922AE') { $fail += "$okRtw89 classified as $($rc.Kind) / $($rc.Chip)" }
   }
+  # The TP-Link RTL8832CU USB adapter (2357:0150): accepted in all forms, with a
+  # 4-hex boundary; every other USB adapter stays unsupported.
+  foreach ($okUsb in 'USB\VID_2357&PID_0150\00E04C000001', 'USB\VID_2357&PID_0150', 'USB\VID_2357&PID_0150\4&1', 'usb\vid_2357&pid_0150&rev_0100') {
+    if ($okUsb -notmatch $SupportedCardPattern) { $fail += "$okUsb not accepted" }
+    $uc = Classify-WifiCard $okUsb
+    if ($uc.Kind -ne 'supported-rtl-usb' -or $uc.Chip -ne 'TP-Link RTL8832CU (USB)') { $fail += "$okUsb classified as $($uc.Kind) / $($uc.Chip)" }
+  }
+  foreach ($noUsb in 'USB\VID_2357&PID_01500\1', 'USB\VID_2357&PID_0151\1', 'USB\VID_0BDA&PID_8812\1') {
+    if ($noUsb -match $SupportedCardPattern) { $fail += "$noUsb accepted as supported" }
+  }
+  if ((Classify-WifiCard 'USB\VID_2357&PID_01500\1').Kind -eq 'supported-rtl-usb') { $fail += '5-digit PID_01500 matched as RTL8832CU' }
+  if ((Classify-WifiCard 'USB\VID_0BDA&PID_8812\1').Kind -ne 'usb') { $fail += 'an unsupported USB adapter is not classified usb' }
+  if (-not (Test-KnownWifiId 'USB\VID_2357&PID_0150')) { $fail += '2357:0150 not found as Wi-Fi by its ID' }
+  if (Test-KnownWifiId 'USB\VID_0BDA&PID_8812') { $fail += 'an unsupported USB adapter listed as known Wi-Fi' }
+  $usbDev = Dev 'USB\VID_2357&PID_0150\00E04C000001' 'TP-Link RTL8832CU Wireless LAN 802.11ac USB NIC'
+  if (-not (Test-SupportedWifiCard $usbDev)) { $fail += '2357:0150 USB not accepted as a supported card' }
   foreach ($no in 'PCI\VEN_8086&DEV_43F01&SUBSYS_00748086', 'PCI\VEN_8086&DEV_272B1&SUBSYS_00F48086', 'PCI\VEN_10EC&DEV_C8520&SUBSYS_C85210EC', 'PCI\VEN_10EC&DEV_B8520&SUBSYS_B85217AA', 'PCI\VEN_10EC&DEV_89220&SUBSYS_892210EC', 'PCI\VEN_10EC&DEV_8852&SUBSYS_885217AA', 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043', 'PCI\VEN_8086&DEV_15F3&SUBSYS_00008086') {
     if ($no -match $SupportedCardPattern) { $fail += "$no accepted as supported" }
   }
@@ -757,6 +786,26 @@ public static extern bool MoveFileEx(string from, string to, int flags);
       } catch { "    nekodrop-shell.dll is in use and could not be moved aside: $($_.Exception.Message)" }
     }
   }
+  # A radio exe can be held by a SYSTEM process that will not die: a stuck
+  # WinUSB I/O leaves a zombie whose image is still mapped, so the copy cannot
+  # overwrite it. Windows still allows renaming a running image, so move it
+  # aside and replace it; the old image is removed at the next reboot.
+  if (-not ('NekoDrop.MoveLater' -as [type])) {
+    Add-Type -Namespace NekoDrop -Name MoveLater -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool MoveFileEx(string from, string to, int flags);'
+  }
+  Get-ChildItem -LiteralPath $Target -Recurse -Filter '*.exe' -Force -ErrorAction SilentlyContinue |
+    ForEach-Object {
+      try {
+        $f = [IO.File]::Open($_.FullName, 'Open', 'ReadWrite', 'None'); $f.Close()
+      } catch {
+        $aside = "$($_.FullName).$((Get-Date).ToString('yyyyMMddHHmmss')).old"
+        try {
+          Move-Item -LiteralPath $_.FullName -Destination $aside -Force -ErrorAction Stop
+          [NekoDrop.MoveLater]::MoveFileEx($aside, $null, 4) | Out-Null  # MOVEFILE_DELAY_UNTIL_REBOOT
+          "    $($_.Name) is locked by a running process: moved aside, removed after the next reboot"
+        } catch { "    $($_.Name) is locked and could not be moved aside: $($_.Exception.Message)" }
+      }
+    }
   # A file can stay locked a moment after its process exits (or a process may
   # have been started again meanwhile): retry, and say who holds it.
   for ($try = 1; ; $try++) {
@@ -834,6 +883,18 @@ public static extern bool MoveFileEx(string from, string to, int flags);
 
 'Driver'
 $driver = Join-Path $Target 'driver'
+# The WinUSB package for the USB adapters. Optional in the stage: a PCI-only
+# installer carries just the register proxy.
+$winusbInf = Join-Path $driver 'nekodrop_winusb.inf'
+$hasWinusb = Test-Path -LiteralPath $winusbInf
+# A PC whose only supported card is the USB adapter cannot run without it.
+if (-not $hasWinusb) {
+  $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_2357&PID_0150(?=&|\\|$)' }).Count
+  $pciPresent = [bool]@($pnpAll | Where-Object { (Test-SupportedWifiCard $_) -and "$($_.InstanceId)" -match '^PCI\\' }).Count
+  if ($usbPresent -and -not $pciPresent) {
+    throw 'The TP-Link RTL8832CU USB adapter needs the WinUSB driver package (driver\nekodrop_winusb.inf), which this installer does not carry. Rebuild the installer with scripts\build-installer.ps1.'
+  }
+}
 # signtool.exe with its output captured. Under $ErrorActionPreference = 'Stop',
 # Windows PowerShell 5.1 turns a native program's stderr line into a terminating
 # error when it is redirected (2>&1), so a verify that merely fails would abort
@@ -843,7 +904,7 @@ function Invoke-SignTool([string]$Tool, [string[]]$Arguments) {
   $output = @(& $Tool @Arguments 2>&1 | ForEach-Object { "$_" })
   [pscustomobject]@{ Exit = $LASTEXITCODE; Output = ($output -join ' ').Trim() }
 }
-Step 'sign the register-proxy driver with a certificate made and trusted on this PC' {
+Step 'sign the driver packages (register proxy, WinUSB) with a certificate made and trusted on this PC' {
   foreach ($store in $TrustStores) {
     Get-ChildItem "Cert:\LocalMachine\$store" | Where-Object { $_.Subject -eq $CertSubject } | Remove-Item
   }
@@ -856,7 +917,10 @@ Step 'sign the register-proxy driver with a certificate made and trusted on this
     foreach ($store in $TrustStores) { Import-Certificate -FilePath $public -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null }
     # Run signtool from the stage folder so its SDK DLLs do not stay in $Target.
     $signtool = Join-Path $Source 'shell\signtool.exe'
-    foreach ($file in 'winawdl_regproxy.cat', 'winawdl_regproxy.dll') {
+    $driverFiles = @('winawdl_regproxy.cat', 'winawdl_regproxy.dll')
+    # WinUSB ships no custom DLL, so only its catalog is signed.
+    if ($hasWinusb) { $driverFiles += 'nekodrop_winusb.cat' }
+    foreach ($file in $driverFiles) {
       $full = Join-Path $driver $file
       # Windows 11 25H2 (build 26200.9974+) makes Set-AuthenticodeSignature fail in
       # two ways although signtool.exe signs the same files cleanly (#73): it returns
@@ -900,6 +964,11 @@ Step 'sign the register-proxy driver with a certificate made and trusted on this
         $check = Invoke-SignTool $signtool @('verify', '/pa', '/q', '/c', $cat, (Join-Path $driver $file))
         if ($check.Exit -ne 0) { "    note: signtool could not match $file to the catalog (exit $($check.Exit))" }
       }
+      if ($hasWinusb) {
+        $wcat = Join-Path $driver 'nekodrop_winusb.cat'
+        $check = Invoke-SignTool $signtool @('verify', '/pa', '/q', '/c', $wcat, $winusbInf)
+        if ($check.Exit -ne 0) { "    note: signtool could not match nekodrop_winusb.inf to the catalog (exit $($check.Exit))" }
+      }
     }
     # The Explorer menu's sparse package (Windows 11 first level), same certificate.
     # Not fatal: the classic menu under "Show more options" works without it.
@@ -915,7 +984,7 @@ Step 'sign the register-proxy driver with a certificate made and trusted on this
     Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
   }
 }
-Step 'add it to the driver store (binds nothing)' {
+Step 'add the driver packages to the store (binds nothing)' {
   $pnputil = if (-not [Environment]::Is64BitProcess -and (Test-Path "$env:WINDIR\sysnative\pnputil.exe")) {
     "$env:WINDIR\sysnative\pnputil.exe"
   } elseif (Test-Path "$env:WINDIR\System32\pnputil.exe") {
@@ -925,6 +994,10 @@ Step 'add it to the driver store (binds nothing)' {
   }
   & $pnputil /add-driver (Join-Path $driver 'winawdl_regproxy.inf') | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the driver ($LASTEXITCODE)" }
+  if ($hasWinusb) {
+    & $pnputil /add-driver $winusbInf | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the WinUSB driver ($LASTEXITCODE)" }
+  }
 }
 
 'Network'
