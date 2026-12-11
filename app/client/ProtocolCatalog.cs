@@ -14,8 +14,7 @@ static class ProtocolCatalog
         new(LocalSendEngine.ProtocolName, s => s.LocalSendOn, LocalSendEngine.IsPeer, LocalSendEngine.IsRequest,
             () => Readiness.Yes, () => new LocalSendEngine(), SendsUrls: true),
         new(QuickShareEngine.Protocol, s => s.QuickShareOn, QuickShareEngine.IsPeer, QuickShareEngine.IsRequest,
-            () => Bundled("quickshare", "quickshare-bridge.py"), () => new QuickShareEngine(),
-            SendsUrls: true, UntrustedNames: true),
+            DetectQuickShare, () => new QuickShareEngine(), SendsUrls: true, UntrustedNames: true),
         new(HuaweiShareEngine.Protocol, s => s.HuaweiShareOn, HuaweiShareEngine.IsPeer, HuaweiShareEngine.IsRequest,
             () => Bundled("huaweishare", "huaweishare-bridge.py"), () => new HuaweiShareEngine(),
             UntrustedNames: true),
@@ -27,6 +26,13 @@ static class ProtocolCatalog
         var root = AppContext.BaseDirectory;
         if (!File.Exists(Path.Combine(root, "python", "python.exe"))) return Readiness.No("no bundled Python runtime");
         return File.Exists(Path.Combine(root, folder, script)) ? Readiness.Yes : Readiness.No($"{folder}/{script} missing");
+    }
+
+    /// <summary>Quick Share needs its bundled bridge and a Bluetooth LE adapter; Wi-Fi stays under Windows.</summary>
+    static Readiness DetectQuickShare()
+    {
+        var bundled = Bundled("quickshare", "quickshare-bridge.py");
+        return bundled.Ready ? DetectBluetoothLe() : bundled;
     }
 
     /// <summary>MTA discovers and advertises over Bluetooth LE.</summary>
