@@ -24,3 +24,7 @@ for f in ('install','report'):
 assert 'if ($hasUnified -and -not $lanShareOnly)' in Path('installer/install.ps1').read_text()
 assert 'lan-share-only' in Path('rust/crates/nekodrop-gpui/src/quick.rs').read_text()
 print(new)
+cli=Path('rust/crates/nekodrop-cli/src/lib.rs')
+s=cli.read_text()
+assert f'APP_VERSION != "{v}"' in s
+cli.write_text(s.replace(f'APP_VERSION != "{v}"',f'APP_VERSION != "{new}"'))
