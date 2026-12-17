@@ -1,14 +1,16 @@
 # Changelog / 更新日志
 
 > Release channels / 发布通道：
-> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.2.0`**（首个稳定基线为 `v0.1.22`）。
+> - **Stable（稳定版 / Latest）**：长期保留、经过稳定基线锁定的版本。当前稳定版为 **`v3.3.4`**（首个稳定基线为 `v0.1.22`）。
 > - **Hourly（每时预览版 / Pre-release）**：持续迭代的预览版（客户端默认也会收到；取消勾选「包括预览版」就只收稳定版）；GitHub Releases 保留最新 5 个非稳定版（预览版、测试版），稳定版从 v2.8.0 起保留（已撤回的版本除外），历史 Git Tag 全部保留。
 
 ---
 
 ## Unreleased
 
-## v3.3.4 (Preview / 预览版)
+## v3.3.4 (Stable / 稳定版)
+
+> v3.3.4 是首个采用 Rust + GPUI 客户端的稳定版，接替 v3.2.0。已安装同版本预览版的用户无需重装。 / The first stable Rust + GPUI client replaces v3.2.0. The installer is identical to the v3.3.4 preview.
 
 ### 首页与插件 / Home & plugins
 

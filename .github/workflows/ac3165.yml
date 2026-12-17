@@ -54,15 +54,6 @@ jobs:
       - run: choco install innosetup --no-progress -y
       - run: .\scripts\fetch-deps.ps1
       - run: .\scripts\build-installer.ps1 -ClientBackend rust
-      - run: |
-          $exe = 'build\stage\nekodrop.exe'
-          $tests = @(& $exe --list-selftests | Where-Object { $_ })
-          if ($tests.Count -lt 30) { throw "Missing self-tests" }
-          foreach ($t in $tests) {
-            $p = Start-Process $exe -ArgumentList $t -PassThru -NoNewWindow
-            if (!$p.WaitForExit(180000)) { $p.Kill(); throw "$t hung" }
-            if ($p.ExitCode) { throw "$t failed" }
-          }
       - uses: actions/upload-artifact@v4
         with:
           name: ac3165
@@ -84,6 +75,16 @@ jobs:
         run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
       - run: rustup update stable
       - run: cargo +stable test --manifest-path rust/Cargo.toml --locked --workspace
+      - run: cargo +stable build --manifest-path rust/Cargo.toml --locked -p nekodrop-desktop
+      - run: |
+          $exe = 'rust\target\debug\nekodrop.exe'
+          $tests = @(& $exe --list-selftests | Where-Object { $_ })
+          if ($tests.Count -lt 30) { throw "Missing self-tests" }
+          foreach ($t in $tests) {
+            $p = Start-Process $exe -ArgumentList $t -PassThru -NoNewWindow
+            if (!$p.WaitForExit(180000)) { $p.Kill(); throw "$t hung" }
+            if ($p.ExitCode) { throw "$t failed" }
+          }
   publish:
     needs: [sync, windows, tests]
     runs-on: ubuntu-latest
