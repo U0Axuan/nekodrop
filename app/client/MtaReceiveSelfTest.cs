@@ -91,6 +91,9 @@ internal static class MtaReceiveSelfTest
             if (!v1.Unsupported || v1.IdleStatus != L.T("dev.mtaV1") ||
                 SendRules.FailureDetail("mta_v1_receive_only", []) != L.T("mta.err.v1"))
                 throw new InvalidOperationException("An MTA v1 phone is not shown as unsupported");
+            foreach (var (reason, key) in new[] { ("mta_unreachable", "mta.err.bleConnect"), ("mta_no_service", "mta.err.gattMissing"), ("MTA peer busy", "mta.err.peerBusy") })
+                if (SendRules.FailureDetail(reason, []) != L.T(key) || SendRules.FailureStatus(reason, []) != L.T(key))
+                    throw new InvalidOperationException($"{reason} is not explained");
             var motwFile = Path.Combine(dir.FullName, "motw-test.txt");
             await File.WriteAllTextAsync(motwFile, "hello");
             DownloadMarker.MarkPath(motwFile, dir.FullName);

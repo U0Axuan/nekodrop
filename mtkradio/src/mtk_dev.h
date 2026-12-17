@@ -17,7 +17,7 @@
 
 #include "mtk_dma.h"
 #include "mtk_regs.h"
-#include "../../iwxradio/src/proxy.h"
+#include "proxy.h"
 
 namespace mtk {
 
@@ -104,6 +104,10 @@ public:
   /* Starts raw 802.11 monitor/AWDL reception and hardware ACK for `address`. */
   bool start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t address[6]);
   bool set_channel(uint8_t channel, unsigned width_mhz, uint8_t switch_reason = CH_SWITCH_NORMAL);
+  /* Stage-1 soft RX re-arm (SET_RX_PATH + CHANNEL_SWITCH + RX filter + ring doorbells). */
+  bool refresh_rx_path();
+  /* Stage-2 in-process MT7922 RX stall recovery (WFDMA halt -> WFSYS reset -> reload FW -> re-tune). */
+  bool recover_from_rx_stall(std::string &error);
   bool set_address(const uint8_t address[6]);
   bool set_sniffer(bool enable);
   bool peer_tx_ba_active(const uint8_t mac[6], uint8_t tid = 0) const;
@@ -150,6 +154,9 @@ public:
   uint32_t hw_rev() const { return _hw_rev; }
   uint8_t channel() const { return _channel; }
   unsigned width_mhz() const { return _width_mhz; }
+  uint64_t reasm_ring_drops() const { return _rx_ring_drops; }
+  uint64_t reasm_split_overwrites() const { return _split_amsdu_overwrites; }
+  uint32_t last_rxv0() const { return _last_rxv0; }
 
   /* Low-level register helpers (exposed for diagnostics). */
   uint32_t rr(uint32_t addr);
@@ -284,6 +291,7 @@ private:
   uint8_t _channel = 149;
   unsigned _width_mhz = 80;
   std::string _country = "US";
+  std::string _firmware_dir;
   std::array<uint8_t, 6> _mac{};
   std::array<uint8_t, 6> _sta_addr{};
   std::array<uint8_t, 6> _sta_bssid{};
@@ -313,6 +321,9 @@ private:
   size_t _tx_ba_in_flight = 0;
   size_t _tx_ba_next_slot = 0;
   SplitAmsdu _split_amsdu{};
+  uint64_t _rx_ring_drops = 0;
+  uint64_t _split_amsdu_overwrites = 0;
+  uint32_t _last_rxv0 = 0;
 };
 
 } // namespace mtk

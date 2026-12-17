@@ -12,18 +12,18 @@
 #include "../src/iwx_pci.h"
 #include "../src/iwx_soc.h"
 #include "../src/iwx_listener.h"
-#include "../src/dma_runs.h"
+#include "dma_runs.h"
 #include "../src/cards.h"
 #include "../src/fw.h"
-#include "../src/awdl_policy.h"
-#include "../src/coex_plan.h"
-#include "../src/sta_yield.h"
-#include "../src/crypto.h"
-#include "../src/rx_reorder.h"
-#include "../src/wpa3.h"
-#include "../src/sta_he.h"
-#include "../src/sta_mac_nat.h"
-#include "../src/sta_tx_policy.h"
+#include "awdl_policy.h"
+#include "coex_plan.h"
+#include "sta_yield.h"
+#include "crypto.h"
+#include "rx_reorder.h"
+#include "wpa3.h"
+#include "sta_he.h"
+#include "sta_mac_nat.h"
+#include "sta_tx_policy.h"
 #include "radio_backend_test.h"
 #include <cstring>
 #include <vector>
@@ -46,6 +46,11 @@ int main(int argc, char **argv) {
   static_assert(iwx_primary80_position(144) == IWX_PHY_VHT_CTRL_POS_2_ABOVE);
   static_assert(iwx_primary80_position(149) == IWX_PHY_VHT_CTRL_POS_2_BELOW);
   static_assert(iwx_primary80_position(14) == -1 && iwx_primary80_position(146) == -1);
+  static_assert(cards::ty_tx_ba_offload(0x420, 256, true, 3));
+  static_assert(!cards::ty_tx_ba_offload(0x420, 128, true, 3));
+  static_assert(!cards::ty_tx_ba_offload(0x430, 256, true, 3));
+  static_assert(!cards::ty_tx_ba_offload(0x420, 256, false, 3));
+  static_assert(!cards::ty_tx_ba_offload(0x420, 256, true, 4));
   static_assert(cards::is_ax201_sof_hr2(0x7AF0, 0x00748086, 0x430, 0x0010a100));
   static_assert(!cards::is_ax201_sof_hr2(0x7AF0, 0x00741028, 0x430, 0x0010a100));
   static_assert(!cards::is_ax201_sof_hr2(0x7AF0, 0x00740000, 0x430, 0x0010a100));
@@ -138,17 +143,22 @@ int main(int argc, char **argv) {
       {0x7AF0, 0x370, 0x0010d000, "iwlwifi-so-a0-gf-a0-68.ucode", true, false, true, false},    /* AX211 */
       {0x7AF0, 0x430, 0x0010a100, "iwlwifi-so-a0-hr-b0-68.ucode", true, false, true, false},
       {0x51F0, 0x370, 0x1010d000, "iwlwifi-so-a0-gf4-a0-68.ucode", true, false, true, false},   /* AX411 */
-      {0x272B, 0x470, 0x00112000, "iwlwifi-gl-c0-fm-c0-100.ucode", true, true, false, false},   /* BE200: discrete Gl/Fm */
+      {0x272B, 0x470, 0x00112000, "iwlwifi-gl-c0-fm-c0-100.ucode", true, true, false, true},    /* BE200: discrete Gl/Fm, late listener */
       {0x272B, 0x470, 0x0010d000, nullptr, true, true, false, false},                           /* Gl with non-FM radio */
       {0x7740, 0x460, 0x0010a000, "iwlwifi-bz-b0-hr-b0-100.ucode", true, true, true, false},     /* AX203 on Arrow Lake */
       {0x7740, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Arrow Lake (#30) */
-      {0x7740, 0x460, 0x00112000, nullptr, true, true, true, false},                            /* Bz with a Wi-Fi 7 radio */
+      {0x7740, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201 on Arrow Lake (#347): FM, late listener */
+      {0x7740, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM on Arrow Lake */
+      {0x7740, 0x460, 0x00113000, nullptr, true, true, true, false},                            /* Arrow Lake with a WH (BE211) radio */
       {0x7740, 0x4B0, 0x0010a000, nullptr, true, true, true, false},                            /* Bz_W is BE201-only */
       {0xA840, 0x460, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz/FM, late listener */
       {0xA840, 0x4B0, 0x00112000, "iwlwifi-bz-b0-fm-c0-100.ucode", true, true, true, true},    /* BE201: Bz_W/FM */
       {0xA840, 0x460, 0x0010a000, nullptr, true, true, true, false},                            /* BE201 with HR radio */
       {0xA840, 0x460, 0x2010d000, "iwlwifi-bz-b0-gf-a0-100.ucode", true, true, true, false},     /* AX211 on Lunar Lake (#383) */
       {0xA840, 0x4B0, 0x2010d000, nullptr, true, true, true, false},                            /* Bz_W with GF radio */
+      {0xE440, 0x480, 0x2010d000, "iwlwifi-sc-a0-gf-a0-100.ucode", true, true, true, false},    /* AX211/BE211 on Panther Lake (E440, GF) */
+      {0xE440, 0x480, 0x00113000, "iwlwifi-sc-a0-wh-b0-c102.ucode", true, true, true, true},   /* BE211 on Panther Lake (E440, WH): late listener */
+      {0xE440, 0x480, 0x00112000, nullptr, true, true, true, false},                            /* E440 with an FM radio (the WH/FM ids are distinct) */
       {0x7E40, 0x444, 0x0010d000, "iwlwifi-ma-b0-gf-a0-89.ucode", true, false, true, false},    /* AX211 on Meteor Lake (Ma) */
       {0x7E40, 0x441, 0x0010a100, "iwlwifi-ma-b0-hr-b0-89.ucode", true, false, true, false},    /* AX201 on Meteor Lake (Ma/HR2, #331) */
       {0x7E40, 0x444, 0x1010d000, nullptr, true, false, true, false},                           /* Ma with GF4: not yet */
@@ -166,19 +176,54 @@ int main(int argc, char **argv) {
     if (!ok) failures++;
   }
   {
-    /* Only the BE201 FM card defers its listener; the Bz cards that share the
-     * MLD code (BE200, AX203) and the Qu/So families must not. */
+    /* Both FM-radio Wi-Fi 7 cards (BE200, BE201) defer their listener; AX203
+     * and the Qu/So families must not. */
     const CardInfo late_card = cards::select(0xA840, 0x460, 0x00112000);
+    const CardInfo late_7740_card = cards::select(0x7740, 0x460, 0x00112000);
     const CardInfo be200_card = cards::select(0x272B, 0x470, 0x00112000);
     const CardInfo ax203_card = cards::select(0x7740, 0x460, 0x0010a000);
     const CardInfo qu_card = cards::select(0x43F0, 0x354, 0x0010a100);
+    /* The BE211 (E440 WH) defers too: on its Sc firmware the client's first
+     * LINK_CONFIG is never answered while the listener's MAC 0 exists.
+     * The E440 GF variant upstream tested does not. */
     const CardInfo so_card = cards::select(0x7AF0, 0x370, 0x0010d000);
-    if (!late_card.late_listener || be200_card.late_listener || ax203_card.late_listener ||
-        qu_card.late_listener || so_card.late_listener) {
-      std::printf("FAIL late_listener is BE201/FM only\n");
+    const CardInfo be211_card = cards::select(0xE440, 0x480, 0x00113000);
+    const CardInfo e440_gf_card = cards::select(0xE440, 0x480, 0x2010d000);
+    if (!late_card.late_listener || !late_7740_card.late_listener || !be200_card.late_listener || !be211_card.late_listener ||
+        ax203_card.late_listener || qu_card.late_listener || so_card.late_listener ||
+        e440_gf_card.late_listener) {
+      std::printf("FAIL late_listener is BE200/BE201 FM and BE211 WH only\n");
       failures++;
     } else {
-      std::printf("ok   late_listener is BE201/FM only\n");
+      std::printf("ok   late_listener is BE200/BE201 FM and BE211 WH only\n");
+    }
+    /* The AWDL rate ladder must stay at one VHT stream on the Sc/WH radio: the
+     * WH firmware raises LMAC ADVANCED_SYSASSERT on the first VHT80 2SS data
+     * frame (data1 = that frame's rate_n_flags, decoded as width 80 MHz, ANT
+     * A|B, LDPC, 2SS MCS 7). BE211 only; every other card keeps two streams. */
+    if (!be211_card.vht_1ss || e440_gf_card.vht_1ss || late_card.vht_1ss || late_7740_card.vht_1ss ||
+        be200_card.vht_1ss || ax203_card.vht_1ss || qu_card.vht_1ss || so_card.vht_1ss) {
+      std::printf("FAIL vht_1ss is BE211 WH only\n");
+      failures++;
+    } else {
+      std::printf("ok   vht_1ss is BE211 WH only (VHT80 2SS asserts the WH firmware)\n");
+    }
+    /* A-MPDU sending on the MLD listener: the BE211 (measured) and the BE200
+     * (experimental). The BE201, the E440 GF and AX203 keep single MPDUs. */
+    if (!be211_card.mld_tx_agg || !be200_card.mld_tx_agg || late_card.mld_tx_agg || late_7740_card.mld_tx_agg ||
+        e440_gf_card.mld_tx_agg || ax203_card.mld_tx_agg || qu_card.mld_tx_agg || so_card.mld_tx_agg) {
+      std::printf("FAIL mld_tx_agg is BE211 WH and BE200 only\n");
+      failures++;
+    } else {
+      std::printf("ok   mld_tx_agg is BE211 WH and BE200 only\n");
+    }
+    if (!be200_card.mld_agg_keep_session || be211_card.mld_agg_keep_session || late_card.mld_agg_keep_session ||
+        late_7740_card.mld_agg_keep_session || e440_gf_card.mld_agg_keep_session || ax203_card.mld_agg_keep_session ||
+        qu_card.mld_agg_keep_session || so_card.mld_agg_keep_session) {
+      std::printf("FAIL mld_agg_keep_session is BE200 only\n");
+      failures++;
+    } else {
+      std::printf("ok   mld_agg_keep_session is BE200 only\n");
     }
 
     using iwx_listener::State;
@@ -201,7 +246,7 @@ int main(int argc, char **argv) {
       ok &= iwx_listener::suspend_action(late, d.station_beside, d.spent, d.listener) == d.suspend &&
             iwx_listener::may_create(late, d.station_beside, d.spent) == d.allowed;
     }
-    for (const bool late : {be200_card.late_listener, ax203_card.late_listener,
+    for (const bool late : {ax203_card.late_listener,
                             qu_card.late_listener, so_card.late_listener}) {
       for (const State listener : {State::Absent, State::PhyOnly, State::Up})
         ok &= iwx_listener::suspend_action(late, true, true, listener) == SuspendAction::Proceed;
@@ -256,6 +301,16 @@ int main(int argc, char **argv) {
       std::printf("FAIL BE201 (8086:A840) transport parameters, PNVM, tested flag or name\n");
       failures++;
     }
+    const CardInfo be201_7740 = cards::select(0x7740, 0x460, 0x00112000);
+    if (!be201_7740.known || !be201_7740.late_listener || be201_7740.tested || !be201_7740.pnvm.empty() ||
+        be201_7740.ax210 != be201_card.ax210 || be201_7740.bz != be201_card.bz ||
+        be201_7740.integrated != be201_card.integrated || be201_7740.xtal_latency != be201_card.xtal_latency ||
+        be201_7740.ltr_delay != be201_card.ltr_delay || be201_7740.low_latency_xtal != be201_card.low_latency_xtal ||
+        be201_7740.imr != be201_card.imr || be201_7740.firmware != be201_card.firmware ||
+        be201_7740.name != "Intel(R) Wi-Fi 7 BE201 320MHz") {
+      std::printf("FAIL BE201 (8086:7740) transport parameters, firmware, PNVM, tested flag or name\n");
+      failures++;
+    }
   }
   {
     const CardInfo c = cards::select(0x43F0, 0x354, 0x0010a100);
@@ -265,9 +320,17 @@ int main(int argc, char **argv) {
     }
   }
   {
+    const CardInfo imr = cards::select(0x7A70, 0x430, 0x0010a100, 0x00708086);
+    if (!imr.single_frame_awdl_rx() || imr.tested || !imr.imr || imr.xtal_latency != 12000 ||
+        iwx_soc_ltr_flags(imr.ltr_delay, imr.ax201_sof_hr2, 2) != 8 ||
+        cards::select(0x7A70, 0x430, 0x0010a100, 0x00701028).ax201_sof_hr2 ||
+        cards::select(0x7A70, 0x430, 0x0010d000, 0x00708086).ax201_sof_hr2) {
+      std::printf("FAIL #517 SoF/HR2 IMR transport or LTR flags\n");
+      failures++;
+    }
     const CardInfo sof_hr2 = cards::select(0x7AF0, 0x430, 0x0010a100, 0x00748086);
     const CardInfo other_vendor = cards::select(0x7AF0, 0x430, 0x0010a100, 0x00741028);
-    if (!sof_hr2.ax201_sof_hr2 || !sof_hr2.tested || sof_hr2.name != "Intel(R) Wi-Fi 6 AX201 (SoF/HR2)" ||
+    if (!sof_hr2.ax201_sof_hr2 || sof_hr2.single_frame_awdl_rx() || !sof_hr2.tested || sof_hr2.name != "Intel(R) Wi-Fi 6 AX201 (SoF/HR2)" ||
         !other_vendor.known || other_vendor.ax201_sof_hr2 || other_vendor.tested || other_vendor.firmware != sof_hr2.firmware ||
         cards::select(0x7AF0, 0x430, 0x0010a100, 0x00908086).tested ||
         cards::select(0x7AF0, 0x430, 0x0010d000, 0x00748086).tested) {
@@ -368,6 +431,23 @@ int main(int argc, char **argv) {
       failures++;
     } else {
       std::printf("ok   BE201 firmware %s advertises MLD\n", be201.version.c_str());
+    }
+    /* The two Sc images (8086:E440) are what this fork adds: the WH one is the
+     * local BE211 port. A wrong or truncated image would otherwise only fail
+     * at bring-up on the user's board, so open both here. */
+    for (const auto &sc : {std::pair{"iwlwifi-sc-a0-gf-a0-100.ucode", "AX211 (GF)"},
+                           std::pair{"iwlwifi-sc-a0-wh-b0-c102.ucode", "BE211 (WH)"}}) {
+      Firmware img;
+      std::string err;
+      if (!img.load(std::string(argv[1]) + "\\" + sc.first, err)) {
+        std::printf("FAIL %s firmware %s: %s\n", sc.second, sc.first, err.c_str());
+        failures++;
+      } else if (!img.has_capa(IWX_UCODE_TLV_CAPA_MLD_API_SUPPORT)) {
+        std::printf("FAIL %s firmware %s did not advertise MLD\n", sc.second, sc.first);
+        failures++;
+      } else {
+        std::printf("ok   %s firmware %s advertises MLD\n", sc.second, img.version.c_str());
+      }
     }
   }
 
@@ -497,6 +577,18 @@ int main(int argc, char **argv) {
       CHECK(!awdl::ba_tx_session_idle(false, 0, 0, 1000000, 500000, 3400000), "BA session kept 2.4 s after the last A-MPDU");
       CHECK(awdl::ba_tx_session_idle(false, 0, 0, 1000000, 500000, 3600000), "BA session ended 2.6 s after the last A-MPDU");
       CHECK(awdl::ba_tx_session_idle(false, 0, 0, 0, 500000, 3100000), "BA session with no A-MPDU ends 2.6 s after agreeing");
+      /* BE211 keeps the session through a back-to-back send; other cards do not. */
+      CHECK(!awdl::ba_tx_session_idle(false, 0, 0, 1000000, 500000, 4900000, awdl::kBzBaTxIdleEndUS),
+            "BE211 keeps BA through a 3.9 s gap between sends");
+      CHECK(!awdl::ba_tx_session_idle(false, 0, 0, 1000000, 500000, 7000000, awdl::kBzBaTxIdleEndUS),
+            "BE211 keeps BA 6 s after the last A-MPDU");
+      CHECK(awdl::ba_tx_session_idle(false, 0, 0, 1000000, 500000, 9200000, awdl::kBzBaTxIdleEndUS),
+            "BE211 ends BA 8.2 s after the last A-MPDU");
+      /* BE200 keeps the session; each send on it must get a Block Ack. */
+      CHECK(awdl::ba_tx_kept_send_check(10, 0) == awdl::KeptSendCheck::Wait, "kept BA: waits for the first acks");
+      CHECK(awdl::ba_tx_kept_send_check(255, 0) == awdl::KeptSendCheck::Wait, "kept BA: 255 frames unacked still waits");
+      CHECK(awdl::ba_tx_kept_send_check(256, 0) == awdl::KeptSendCheck::Stalled, "kept BA: 256 frames unacked ends it");
+      CHECK(awdl::ba_tx_kept_send_check(300, 1) == awdl::KeptSendCheck::Acked, "kept BA: one ack clears the send");
     }
     {
       /* --coex-plan (ForbiddenItlwm PR #30). */
@@ -656,6 +748,18 @@ int main(int argc, char **argv) {
     CHECK(rl.step == 5, "4 consecutive failures step down immediately (#91)");
     rl.note_give_up();
     CHECK(rl.step == 3, "abandoned unicast frame steps down by 2 (#91)");
+    {
+      /* One stream (BE211): 1 frame in 16 lost sits between the 5% climb and
+       * the 20% drop rules, so the ladder stood still at legacy 48 Mbps. */
+      awdl::RateLadder slow;
+      slow.step = 4;
+      for (int k = 0; k < 30; k++) slow.note(k % 16 != 0, true);
+      CHECK(slow.step == 4 && slow.ups == 0, "1 in 16 lost, 5% rule: VHT MCS 4 does not climb");
+      awdl::RateLadder fast;
+      fast.step = 4;
+      for (int k = 0; k < 30; k++) fast.note_with_limit(k % 16 != 0, 7u, 10u);
+      CHECK(fast.step == 5 && fast.ups == 1, "1 in 16 lost, 10% rule: VHT MCS 4 climbs once");
+    }
     CHECK(awdl::rssi_initial_rate_step(-42, true, 1) == 5, "strong 80 MHz RSSI (>=-46 dBm) seeds VHT80 MCS 7");
     CHECK(awdl::rssi_initial_rate_step(-52, true, 1) == 4, "good 80 MHz RSSI (>=-54 dBm) seeds VHT80 MCS 4");
     CHECK(awdl::rssi_initial_rate_step(-58, true, 1) == 1, "moderate/weak RSSI keeps conservative base step");

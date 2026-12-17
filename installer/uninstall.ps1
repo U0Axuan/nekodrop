@@ -84,11 +84,11 @@ function Get-ProtectedProcessIds {
 function Stop-FromTarget {
   $root = [IO.Path]::GetFullPath($Target).TrimEnd('\') + '\'
   # Never by path under a drive root or a folder that is not nekodrop's.
-  $byPath = $root.Length -gt 4 -and ((Test-Path (Join-Path $root 'NekoDropService.exe')) -or (Test-Path (Join-Path $root 'python\python.exe')))
+  $byPath = $root.Length -gt 4 -and ((Test-Path (Join-Path $root 'nekodrop-engine.exe')) -or (Test-Path (Join-Path $root 'nekodrop-service-rs.exe')) -or (Test-Path (Join-Path $root 'NekoDropService.exe')) -or (Test-Path (Join-Path $root 'python\python.exe')))
   $keep = @(Get-ProtectedProcessIds)
   # Everything running from the install folder, the AirDrop engine's python.exe
   # too (#22). The uninstaller and this PowerShell process are not ours to kill.
-  $ours = @(Get-Process nekodrop, nekodrop-radio, nekodrop-radio-rtl, nekodrop-radio-rtw89, nekodrop-radio-mt, nekodrop-radio-mtk, awdld -ErrorAction SilentlyContinue)
+  $ours = @(Get-Process nekodrop, nekodrop-engine, nekodrop-airdrop, nekodrop-radio, nekodrop-radio-rtl, nekodrop-radio-rtw89, nekodrop-radio-mt, nekodrop-radio-mtk, awdld -ErrorAction SilentlyContinue)
   $ours += @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
       try {
         $byPath -and $_.Path -and $_.Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and
@@ -142,7 +142,8 @@ function Remove-NekodropPath([string]$Path, [switch]$KeepUninstaller) {
 }
 
 function Remove-NekodropShortcuts {
-  $names = @('nekodrop.lnk', 'nekodrop - diagnostic report.lnk', 'nekodrop - restore Windows Wi-Fi.lnk')
+  $names = @('nekodrop.lnk', 'nekodrop - diagnostic report.lnk', 'nekodrop - restore Windows Wi-Fi.lnk',
+    'nekodrop - enable Clash TUN switching.lnk', 'nekodrop - disable Clash TUN switching.lnk')
   $startDirs = @(
     (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'),
     (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs')
@@ -247,13 +248,18 @@ Try-Step 'Giving the Wi-Fi card back' {
     while ((Get-Service $Service).Status -ne 'Stopped' -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
   }
   Stop-FromTarget | Out-Null
-  $svc = Join-Path $Target 'NekoDropService.exe'
-  if (Test-Path $svc) { & $svc --give-back }
-  else {
-    # A failed update can leave the folder without the service: restore.ps1
-    # gives the card back on its own, from the same folder or this script's.
-    $restore = @((Join-Path $Target 'restore.ps1'), (Join-Path $PSScriptRoot 'restore.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($restore) { & $restore } else { throw "neither NekoDropService.exe nor restore.ps1 is in $Target" }
+  $engine = Join-Path $Target 'nekodrop-engine.exe'
+  if (Test-Path -LiteralPath $engine -PathType Leaf) {
+    & $engine service --give-back
+  } else {
+    $svc = @((Join-Path $Target 'nekodrop-service-rs.exe'), (Join-Path $Target 'NekoDropService.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($svc) { & $svc --give-back }
+    else {
+      # A failed update can leave the folder without the service: restore.ps1
+      # gives the card back on its own, from the same folder or this script's.
+      $restore = @((Join-Path $Target 'restore.ps1'), (Join-Path $PSScriptRoot 'restore.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+      if ($restore) { & $restore } else { throw "neither nekodrop-engine.exe nor restore.ps1 is in $Target" }
+    }
   }
 }
 
@@ -295,7 +301,13 @@ Try-Step 'Firewall' {
 }
 
 # The TAP-Windows package can also be in use by another program.
-Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+# LAN-share-only installs never create the nekodrop TAP adapter. Do not remove
+# a pre-existing TAP adapter that may belong to another application.
+if (Test-Path -LiteralPath (Join-Path $Target 'lan-share-only')) {
+  Write-Host 'LAN-share-only install: leaving any pre-existing TAP adapter untouched.'
+} else {
+  Try-Step 'TAP adapter' { & (Join-Path $PSScriptRoot 'setup-tap.ps1') -Uninstall }
+}
 
 Try-Step 'Files' {
   Get-AppxPackage -AllUsers -Name nekodrop.shell -ErrorAction SilentlyContinue | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue

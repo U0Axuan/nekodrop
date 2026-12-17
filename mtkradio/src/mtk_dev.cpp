@@ -487,6 +487,15 @@ bool MtkDevice::probe(std::string &error) {
   if (!driver_own(error)) return false;
 
   _chip_id = l1_rr(MT_HW_CHIPID) & 0xffffu;
+  // Linux mt7921/pci.c: MT7920 can report the MT7921 ID with HW_BOUND bit 7 set.
+  if (_chip_id == 0x7961) {
+    const uint32_t bound = l1_rr(MT_HW_BOUND);
+    if (bound == 0xffffffffu || bound == 0xdeadfeedu) {
+      error = "cannot distinguish MT7920 from MT7921: MT_HW_BOUND read failed";
+      return false;
+    }
+    if (bound & (1u << 7)) _chip_id = 0x7920;
+  }
   _hw_rev = l1_rr(MT_HW_REV) & 0xffu;
   const uint32_t pcie_cmd = _proxy.read32(0x11004);
   const uint32_t pcie_pm = _proxy.read32(MT_PCIE_MAC_PM);
@@ -823,11 +832,13 @@ bool MtkDevice::rx_ring_pop(Ring &r, std::vector<uint8_t> &out, bool commit) {
           }
         } else {
           r.rx_reasm.clear();
+          _rx_ring_drops++;
           if (!last_sec) r.rx_reasm_drop = true;
         }
       }
     } else {
       r.rx_reasm.clear();
+      _rx_ring_drops++;
       if (!last_sec) r.rx_reasm_drop = true;
     }
 
@@ -1179,7 +1190,10 @@ bool MtkDevice::load_firmware(const std::string &fw_dir, std::string &error) {
 
   std::string patch_file = "WIFI_MT7922_patch_mcu_1_1_hdr.bin";
   std::string ram_file = "WIFI_RAM_CODE_MT7922_1.bin";
-  if (_chip_id == 0x7961) {
+  if (_chip_id == 0x7920) {
+    patch_file = "WIFI_MT7961_patch_mcu_1a_2_hdr.bin";
+    ram_file = "WIFI_RAM_CODE_MT7961_1a.bin";
+  } else if (_chip_id == 0x7961) {
     patch_file = "WIFI_MT7961_patch_mcu_1_2_hdr.bin";
     ram_file = "WIFI_RAM_CODE_MT7961_1.bin";
   }
@@ -1269,8 +1283,8 @@ bool MtkDevice::mac_init(std::string &error) {
     hdr->alpha2[0] = static_cast<uint8_t>(_country.size() >= 2 ? _country[0] : 'U');
     hdr->alpha2[1] = static_cast<uint8_t>(_country.size() >= 2 ? _country[1] : 'S');
     hdr->bw_2g = 0; /* BW_20_40M */
-    hdr->bw_5g = (_chip_id == 0x7961) ? 2 : 3; /* MT7921: 80 MHz max; MT7922: 160 MHz */
-    hdr->bw_6g = (_chip_id == 0x7961) ? 0 : 3;
+    hdr->bw_5g = (_chip_id == 0x7961 || _chip_id == 0x7920) ? 2 : 3; /* MT7921/MT7920: 80 MHz max; MT7922: 160 MHz */
+    hdr->bw_6g = (_chip_id == 0x7961 || _chip_id == 0x7920) ? 0 : 3;
     hdr->n_2ch = static_cast<uint8_t>(sizeof(k2gChans));
     hdr->n_5ch = static_cast<uint8_t>(sizeof(k5gChans));
     hdr->n_6ch = 0;
@@ -1327,6 +1341,7 @@ bool MtkDevice::hard_reset(std::string &error) {
 
 bool MtkDevice::open(const Options &options, std::string &error) {
   _verbose = options.verbose;
+  _firmware_dir = options.firmware_dir;
   if (options.country.size() == 2 && options.country != "ZZ" && options.country != "00") {
     _country = options.country;
   } else {
@@ -1355,7 +1370,7 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
     _pending_addba.fill(PendingAddba{});
     _pending_tx_addba.fill(PendingAddba{});
   }
-  if (is_mt7922() && had_mac && mac_changed) {
+  if ((is_mt7922() || _chip_id == 0x7920) && had_mac && mac_changed) {
     /* Deactivate previous BSS 0 + OMAC 0 before re-activating with the new MAC
      * (required for CONNECTION_INFRA_AP so firmware updates the hardware ACK MAC). */
 #pragma pack(push, 1)
@@ -1472,8 +1487,8 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
   bss_req.omac_idx = 0;
   bss_req.hw_bss_idx = 0;
   bss_req.band_idx = 0;
-  bss_req.conn_type = is_mt7922() ? CONNECTION_INFRA_AP : CONNECTION_IBSS_ADHOC;
-  bss_req.conn_state = is_mt7922() ? 0u : CONN_STATE_CONNECT; /* 0 = BSS_CONN_STATE_ACTIVE */
+  bss_req.conn_type = (is_mt7922() || _chip_id == 0x7920) ? CONNECTION_INFRA_AP : CONNECTION_IBSS_ADHOC;
+  bss_req.conn_state = (is_mt7922() || _chip_id == 0x7920) ? 0u : CONN_STATE_CONNECT; /* 0 = BSS_CONN_STATE_ACTIVE */
   bss_req.wmm_idx = 0;
   static constexpr uint8_t kAwdlBssid[6] = {0x00, 0x25, 0x00, 0xff, 0x94, 0x73};
   std::memcpy(bss_req.bssid, kAwdlBssid, 6);
@@ -1488,13 +1503,13 @@ bool MtkDevice::set_address(const uint8_t address[6]) {
   bss_req.qos = 1;
 
   if (!mcu_send_uni(MCU_UNI_CMD_BSS_INFO_UPDATE, &bss_req,
-                    is_mt7922() ? sizeof(bss_req) : (sizeof(bss_req) - 8u), true)) {
+                    (is_mt7922() || _chip_id == 0x7920) ? sizeof(bss_req) : (sizeof(bss_req) - 8u), true)) {
     log("WARNING: BSS_INFO_UPDATE failed");
     return false;
   }
 
-  /* UNI_BSS_INFO_RLM (20 B): publish operating channel, 80 MHz center, and 2x2 streams (MT7922). */
-  if (is_mt7922()) {
+  /* UNI_BSS_INFO_RLM (20 B): publish operating channel, 80 MHz center, and 2x2 streams (MT7922/MT7920). */
+  if (is_mt7922() || _chip_id == 0x7920) {
 #pragma pack(push, 1)
     struct BssRlmReq {
       uint8_t bss_idx;
@@ -1862,6 +1877,59 @@ bool MtkDevice::start_monitor(uint8_t channel, unsigned width_mhz, const uint8_t
   return set_channel(channel, width_mhz);
 }
 
+bool MtkDevice::refresh_rx_path() {
+  if (!_dma_running || !_fw_loaded || off_bus()) return false;
+  _rx_path_set = false;
+  const bool ok = set_channel(_channel, _width_mhz);
+  rx_ring_commit(_rx_data);
+  rx_ring_commit(_rx_mcu_wa);
+  rx_ring_commit(_rx_mcu);
+  return ok;
+}
+
+bool MtkDevice::recover_from_rx_stall(std::string &error) {
+  if (!is_mt7922() || !_proxy.is_open() || _firmware_dir.empty()) {
+    error = "in-process RX recovery unavailable";
+    return false;
+  }
+  if (off_bus()) {
+    error = kOffBus;
+    return false;
+  }
+  const uint8_t saved_ch = _channel;
+  const unsigned saved_w = _width_mhz;
+  const std::array<uint8_t, 6> saved_mac = _mac;
+
+  std::string stop_err;
+  if (!dma_disable(true, stop_err)) log("rx-stall recovery: " + stop_err);
+  _dma_running = false;
+  _tx_pending_kick = false;
+  _fw_loaded = false;
+  _rx_path_set = false;
+  _sta_iface_up = false;
+  _deferred_rx.clear();
+  _peers.fill(PeerEntry{});
+  _pending_addba.fill(PendingAddba{});
+  _pending_tx_addba.fill(PendingAddba{});
+  _tx_ba_tokens.fill(TxTokenSlot{});
+  _tx_ba_in_flight = 0;
+  _tx_ba_next_slot = 0;
+  _split_amsdu.active = false;
+  _split_amsdu.buf.clear();
+  _mac.fill(0);
+
+  if (!wfsys_reset(error)) return false;
+  if (!driver_own(error)) return false;
+  if (!dma_init(error)) return false;
+  if (!load_firmware(_firmware_dir, error)) return false;
+  if (!mac_init(error)) return false;
+  if (!start_monitor(saved_ch, saved_w, saved_mac.data())) {
+    error = "failed to restore monitor state on ch " + std::to_string(saved_ch);
+    return false;
+  }
+  return true;
+}
+
 bool MtkDevice::set_sniffer(bool enable) {
   if (!is_mt7922()) return true;
   const bool configured = send_sniffer(enable);
@@ -2040,7 +2108,7 @@ bool MtkDevice::mcu_register_peer(uint8_t wcid, const uint8_t mac[6]) {
 
   req.basic_tag = STA_REC_BASIC;
   req.basic_len = 20;
-  req.conn_type = is_mt7922() ? CONNECTION_INFRA_STA : CONNECTION_IBSS_ADHOC;
+  req.conn_type = (is_mt7922() || _chip_id == 0x7920) ? CONNECTION_INFRA_STA : CONNECTION_IBSS_ADHOC;
   req.conn_state = CONN_STATE_PORT_SECURE;
   req.qos = 1;
   req.aid = wcid;
@@ -2911,7 +2979,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
   bool use_tx_ba = false;
   bool use_fw_ra = false;
   if (is_qos_data && !multicast && !no_ack) {
-    if (is_mt7922()) {
+    if (is_mt7922() || _chip_id == 0x7920) {
       /* Firmware RA (HE80/VHT80 2SS) once the peer agreed to a Block Ack session. */
       const int peer_wcid = find_peer_wcid(frame + 4);
       if (peer_wcid > 0 && _peers[peer_wcid].tx_ba_active[tid]) {
@@ -2933,7 +3001,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
 
   /* Pace TX BA frames to kTxBaTokenSlots in-flight tokens with dedicated DMA payload pages
    * so high-rate SHM bursts never overwrite in-flight A-MPDU payloads. */
-  const bool paced = use_tx_ba && is_mt7922();
+  const bool paced = use_tx_ba && (is_mt7922() || _chip_id == 0x7920);
   size_t ba_slot = 0;
   uint16_t token = 0;
   if (paced) {
@@ -3002,7 +3070,7 @@ bool MtkDevice::transmit(const uint8_t *frame, size_t len, const TxParams &param
   }
   txwi[7] = field_prep(MT_TXD7_TYPE, fc_type) |
             field_prep(MT_TXD7_SUB_TYPE, fc_stype) |
-            field_prep(MT_TXD7_SPE_IDX, (use_fw_ra && is_mt7922()) ? 0u : 24u);
+            field_prep(MT_TXD7_SPE_IDX, (use_fw_ra && (is_mt7922() || _chip_id == 0x7920)) ? 0u : 24u);
 
   auto *txp = reinterpret_cast<MtkHwTxp *>(_tx_data.txwi[idx].va + MT_TXD_SIZE);
   txp->msdu_id[0] = static_cast<uint16_t>(token | MT_MSDU_ID_VALID);
@@ -3055,9 +3123,11 @@ bool MtkDevice::parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out) {
   if (rxd1 & MT_RXD1_NORMAL_GROUP_2) ofs += 2 * 4;
 
   int8_t dbm = -127;
+  uint32_t rxv0 = 0;
   if (rxd1 & MT_RXD1_NORMAL_GROUP_3) {
     if (ofs + 8 > total_len) return false;
     const auto *rxv = reinterpret_cast<const uint32_t *>(buf + ofs);
+    rxv0 = rxv[0];
     uint32_t v1 = rxv[1];
     ofs += 2 * 4;
     if (rxd1 & MT_RXD1_NORMAL_GROUP_5) {
@@ -3118,6 +3188,7 @@ bool MtkDevice::parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out) {
     const uint8_t tid = static_cast<uint8_t>(frame_ptr[24] & 0x0fu);
     constexpr size_t kMaxReassembledAmsdu = 12288;
     if (amsdu_part == 3u) { /* FIRST */
+      if (_split_amsdu.active) _split_amsdu_overwrites++;
       if (hlen + sf_bytes > kMaxReassembledAmsdu) {
         _split_amsdu.active = false;
         return false;
@@ -3153,6 +3224,7 @@ bool MtkDevice::parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out) {
       out.len = _split_amsdu.buf.size();
       out.dbm = dbm;
       out.channel = rx_ch;
+      if (rxv0 != 0) _last_rxv0 = rxv0;
       return true;
     }
     return false; /* MID */
@@ -3162,6 +3234,7 @@ bool MtkDevice::parse_rx_packet(const uint8_t *buf, size_t len, RxFrame &out) {
   out.len = frame_len;
   out.dbm = dbm;
   out.channel = rx_ch;
+  if (out.len >= 26 && rxv0 != 0 && (out.data[0] & 0x8cu) == 0x88u) _last_rxv0 = rxv0;
   return out.len >= 16;
 }
 
@@ -3265,6 +3338,7 @@ size_t MtkDevice::poll(const RxHandler &on_rx) {
   reap_tx_tokens(now);
   if (_split_amsdu.active && now >= _split_amsdu.ts_ms && (now - _split_amsdu.ts_ms) > 100u) {
     _split_amsdu.active = false;
+    _split_amsdu_overwrites++;
   }
   return count;
 }

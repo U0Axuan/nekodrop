@@ -9,7 +9,7 @@ For a step-by-step guide (中文 / English) start with [MODULE-GUIDE.md](MODULE-
 
 | | Where it comes from | How it runs |
 |---|---|---|
-| nekodrop's own (Quick Share, Huawei Share, Xiaomi Share, LocalSend, MTA, relay, Clash, themes, device views, drag float window, Finder-style window) | Built into nekodrop.exe, one `plugin.json` each in [`app/client/modules`](../app/client/modules) with `"builtin": true`. The setup installs all their files; **Settings → Plugins** turns them on or off. A new install has only AirDrop; an update keeps what was on. | In nekodrop, or as nekodrop's own workers |
+| nekodrop's own (Quick Share, Huawei Share, Xiaomi Share, LocalSend, OPPO Share, relay, Clash, themes, device views, drag float window, Finder-style window) | Built into nekodrop.exe, one `plugin.json` each in [`app/client/modules`](../app/client/modules) with `"builtin": true`. The setup installs all their files; **Settings → Plugins** turns them on or off. A new install has only AirDrop; an update keeps what was on. | In nekodrop, or as nekodrop's own workers |
 | Third-party | A `.nekoplugin`: from **Settings → Store** (the reviewed official store, or a source the user added), from a file, or by double-clicking it | Its own process, on the bridge protocol below, limited to its permissions |
 
 Categories: `ui` Interface, `protocol` Protocols, `account` Accounts,
@@ -24,7 +24,7 @@ A `.nekoplugin` is a zip. At its root:
 
 ```
 plugin.json      the manifest
-bridge.py        the entry (or an .exe)
+folder-drop.exe  the native executable
 ...              anything else the module needs
 ```
 
@@ -44,7 +44,7 @@ complete module that needs no network: start from it.
   "kind": "transport",
   "category": "protocol",
   "minNekodrop": "2.7.4",
-  "entry": { "type": "python", "script": "bridge.py", "args": [] },
+  "entry": { "type": "exe", "program": "folder-drop.exe", "args": [] },
   "permissions": ["lan", "send-files", "receive-files", "notify"],
   "firewall": ["tcp:49152-49160", "udp:5683"],
   "settings": [
@@ -57,16 +57,16 @@ complete module that needs no network: start from it.
 
 | Field | Rules |
 |---|---|
-| `api` | `2` for this format. Left out means `1`, the format of 2.7.5-beta-1: such a module may still send and receive files but has no calls and no permission checks beyond that. The store accepts only api 2. |
+| `api` | `2` or `3` for this format (`3` requires `"minNekodrop": "3.0.0"` or later and adds `"kind": "integration"`, `capabilities`, and `service-state` / `send-urls` / `network-events`). Left out means `1`, the format of 2.7.5-beta-1: such a module may still send and receive files but has no calls and no permission checks beyond that. The store accepts only api 2 or 3. |
 | `id` | 3–64 characters of `a-z 0-9 . -`, reverse-DNS style. The install folder is named after it. `org.nekodrop.` is reserved for nekodrop's own modules (`org.nekodrop.sample.` excepted). |
 | `name`, `description` | A string, or texts by language (`en`, `zh`, `zh-Hant`, `ja`, `ko`, `fr`, `es`). English is the fallback. |
 | `version`, `minNekodrop` | `1.2` to `1.2.3.4`. A module is not loaded by an older nekodrop. |
-| `kind` | `transport` (a share protocol). nekodrop's own modules may also be `ui`, `account` or `integration`. |
+| `kind` | `transport` (a share protocol), or `integration` on `api` 3+. nekodrop's own modules may also be `ui` or `account`. |
 | `category` | One of the categories above; `protocol` when left out. |
-| `entry.type` | `python`: `entry.script` runs in nekodrop's bundled Python 3.12 (`python -I -X utf8 -u`). `exe`: `entry.program` is started directly. The file must be inside the package. |
+| `entry.type` | Only `exe` is accepted. Set `entry.program` to an executable inside the package. There is no interpreter fallback. |
 | `entry.args` | Extra arguments, placed before nekodrop's own. |
 | `permissions` | What the module may do through nekodrop (below). Shown to the user, in plain words, before installing. Unknown names are refused. |
-| `firewall` | Up to 8 `tcp:` / `udp:` ports or ranges, 1024–65535; needs `lan`. For an `.exe` module the store adds inbound rules for that program, local subnet only, and removes them on uninstall. A Python module runs in nekodrop's Python, which already takes the local subnet. |
+| `firewall` | Up to 8 `tcp:` / `udp:` ports or ranges, 1024–65535; needs `lan`. For an `.exe` module the store adds inbound rules for that program, local subnet only, and removes them on uninstall. |
 | `settings` | Up to 20 options nekodrop shows in Settings (below). |
 | `requires` | Ids of modules it needs (reserved). |
 
@@ -74,9 +74,12 @@ Only nekodrop's own manifests may use `"builtin": true`, `"module"` (its name
 in `modules.json`), `"files"` (its top-level names in the install folder),
 `"@key"` texts (a nekodrop UI string) and leave out `entry`.
 
-`python -I` does not put the script's folder on `sys.path`: add it yourself
-(`sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))`) if the module
-has its own Python files. Bundle pure-Python dependencies in the package.
+Build the native sample from the repository root before packaging:
+
+```powershell
+cargo build --locked --manifest-path rust/Cargo.toml -p nekodrop-transfer --example folder-drop
+Copy-Item rust/target/debug/examples/folder-drop.exe docs/plugins/folder-drop/ -Force
+```
 
 ### Permissions
 
@@ -94,6 +97,11 @@ has its own Python files. Bundle pure-Python dependencies in the package.
 | `bluetooth` | use Bluetooth through nekodrop, as its own protocols do: BLE scans and advertisements, GATT as client and server, RFCOMM both ways ([below](#bluetooth)) | the calls are refused |
 | `wifi` | use Windows' Wi-Fi API, `Windows.Devices.WiFi`: list, join and leave networks (the sandbox's `wiFiControl` capability) | Windows refuses access |
 | `local-apps` | connect to programs on this PC over `127.0.0.1` | loopback is closed |
+| `service-state` | receive sanitized radio/service state updates (`api` 3) | no `service_state` messages |
+| `send-urls` | receive web URL sends (`send_urls`, `api` 3) | URL sends are refused |
+| `network-events` | receive live LAN address/prefix updates (`network`, `api` 3) | restarts on address change |
+| `ui-bar` | call `set_bar`: show a compact status and quick-action bar in the main panel (`api` 3, [below](#interactive-bar-and-menus)) | the call is refused |
+| `ui-menu` | call `set_menu`: add items to the tray menu (up to 3) and its own device right-click menus (up to 4) (`api` 3, [below](#interactive-bar-and-menus)) | the call is refused |
 
 `clipboard-read`, `bluetooth`, `wifi` and `local-apps` need nekodrop 2.8.0: set
 `"minNekodrop": "2.8.0"`; `dialog` needs 2.8.6. Older versions refuse a manifest
@@ -110,7 +118,7 @@ Every third-party module runs in its own Windows **AppContainer**, the sandbox
 UWP apps use, so permissions hold for the whole program, not only for what it
 asks nekodrop to do:
 
-* **Files**: it can read its own package and nekodrop's Python (Setup makes the
+* **Files**: it can read its own package (Setup makes the
   install folder readable to AppContainers) and write only its `--data` folder,
   the save folder when it has `receive-files`, and folders the user picked for it
   in a `folder` setting. A file the user sends with the module is opened to it,
@@ -226,6 +234,8 @@ Modules get no "Always accept", because a sender's name can be faked. `notify` a
 | `clipboard` | `text` (≤ 64 KB) | `clipboard` |
 | `read_clipboard` | | `clipboard-read` |
 | `show_dialog` | `title`, `text`, `buttons`, `input`, see [Dialogs](#dialogs) | `dialog` |
+| `set_bar` | `visible`, `text` (≤ 80), `tone` (`neutral`/`ok`/`warn`/`error`), `actions` (≤ 3), see [Interactive bar and menus](#interactive-bar-and-menus) | `ui-bar` |
+| `set_menu` | `tray` (≤ 3 items), `peer` (≤ 4 items), see [Interactive bar and menus](#interactive-bar-and-menus) | `ui-menu` |
 | `ble_scan`, `ble_advertise`, `gatt_…`, `rfcomm_…`, `bluetooth_info` | see [Bluetooth](#bluetooth) | `bluetooth` |
 
 When Windows cannot show a notification, `notify` is answered with `"ok": false` and
@@ -264,6 +274,29 @@ with `input`, whichever button was pressed. Keep reading stdin meanwhile. Errors
   in the dialog itself.
 
 The window does not take the keyboard, and it closes when the module stops.
+
+### Interactive bar and menus
+
+Needs `"api": 3` with `ui-bar` and/or `ui-menu` (optional permissions the user can turn off in **Settings → Plugins**). nekodrop draws every element in the user's theme and clears them automatically when the module stops.
+
+```json
+{"call": "set_bar", "seq": 8, "visible": true, "text": "Not signed in", "tone": "warn",
+ "actions": [{"id": "login", "label": "Sign in", "primary": true}, {"id": "refresh", "label": "Refresh"}]}
+{"call": "set_menu", "seq": 9,
+ "tray": [{"id": "login", "label": "Sign in to Tailscale…"}],
+ "peer": [{"id": "info", "label": "Node details"}]}
+```
+
+When the user clicks a bar button, a tray menu item, or a device context-menu item on one of the module's own peers, nekodrop sends `ui_action` on stdin:
+
+```json
+{"do": "ui_action", "source": "bar", "id": "login"}
+{"do": "ui_action", "source": "tray", "id": "login"}
+{"do": "ui_action", "source": "peer", "id": "info", "peer": "node-123"}
+```
+
+* **`set_bar`**: at most 1 bar per module (`visible: false` hides it), `text` ≤ 80 chars, `tone` in `neutral` / `ok` / `warn` / `error`, up to 3 `actions` (`id`: 1–32 of `A-Za-z0-9_.-`, `label` ≤ 24 chars, optional `primary` and `enabled`).
+* **`set_menu`**: up to 3 `tray` items (grouped under the module's name in the tray menu) and up to 4 `peer` items (shown only on this module's own devices); each item has `id`, `label` ≤ 32 chars, optional `checked` and `enabled`. Pass empty arrays to clear.
 
 ### Bluetooth
 

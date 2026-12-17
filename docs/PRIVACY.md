@@ -9,7 +9,7 @@
 | What | When | Where it goes | What is sent |
 |---|---|---|---|
 | AirDrop | You turn on receiving, or send a file | Apple devices next to you, over Wi-Fi (AWDL) and Bluetooth | What AirDrop needs: your device name, and the files you choose to send |
-| Android Share (MTA, experimental) | Only when you turn it on in Settings | Android phones on your own Wi-Fi network | Your device name, and the files you choose to send |
+| OPPO Share (experimental) | Only when you turn it on in Settings | OPPO / OnePlus / realme phones on your own Wi-Fi network | Your device name, and the files you choose to send |
 | LocalSend (experimental) | Only when you turn it on in Settings | Devices running LocalSend on your own network (UDP multicast 224.0.0.167 and HTTPS on port 53317) | Your device name, and the files you choose to send |
 | Update check | On by default; turn off in *Settings → Updates* | GitHub (`api.github.com`, `github.com`) | A normal HTTPS request for the release list; no personal data |
 | Module store (preview 2.7.4+) | Only when you open *Settings → Store*, open *Settings → Plugins* with third-party modules installed (to look for their updates, 2.8.2+), install or update a module from it, or add a source | GitHub (`raw.githubusercontent.com`, `github.com`, `api.github.com` for sources you add), or the update mirrors when GitHub does not answer | Requests for the module list and the packages you install; no personal data. **Submit to the store** only opens a GitHub page in your browser |
@@ -29,7 +29,7 @@ Logs stay on your PC (`C:\ProgramData\nekodrop`, `%LocalAppData%\nekodrop`). Uni
 | 内容 | 什么时候 | 发往哪里 | 发送什么 |
 |---|---|---|---|
 | AirDrop | 你打开接收或发送文件时 | 身边的苹果设备（Wi-Fi AWDL 和蓝牙） | AirDrop 必需的信息：设备名，以及你选择发送的文件 |
-| 安卓互传（MTA，实验性） | 只在你在设置里打开后 | 同一 Wi-Fi 下的安卓手机 | 设备名，以及你选择发送的文件 |
+| OPPO 互传（实验性） | 只在你在设置里打开后 | 同一 Wi-Fi 下的安卓手机 | 设备名，以及你选择发送的文件 |
 | LocalSend 互传（实验性） | 只在你在设置里打开后 | 同一网络里运行 LocalSend 的设备（UDP 组播 224.0.0.167、HTTPS 53317 端口） | 设备名，以及你选择发送的文件 |
 | 检查更新 | 默认开启，可在 *设置 → 更新* 关闭 | GitHub（`api.github.com`、`github.com`） | 普通的 HTTPS 版本列表请求，不含个人信息 |
 | 模块商店（预览版 2.7.4 起） | 只在你打开 *设置 → 商店*、装有第三方模块时打开 *设置 → 插件*（检查它们的更新，2.8.2 起）、安装或更新模块、添加来源时 | GitHub（`raw.githubusercontent.com`、`github.com`，你添加的来源还会访问 `api.github.com`），GitHub 连不上时走更新用的镜像 | 读取模块目录和下载你安装的模块，不含个人信息。「上传到商店」只是在浏览器里打开 GitHub 页面 |

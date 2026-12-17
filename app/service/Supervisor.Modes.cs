@@ -93,7 +93,7 @@ public sealed partial class Supervisor
             if (!_cfg.PausedAfterQuit && !QueueStationMode(previous, selected))
             {
                 if (selected == NetMode.Concurrent)
-                    Start("mode changed", wake: false, restart: previous != NetMode.Concurrent && _wanted && !_windowsOwnsStation);
+                    Start("mode changed", wake: false, restart: previous != NetMode.Concurrent && _wanted);
                 else Stop("mode changed", giveBack: true, background: true);
             }
         }
@@ -103,7 +103,7 @@ public sealed partial class Supervisor
         Say($"mode: {mode}");
     }
 
-    bool LiveStation() => _wanted && !_userOff && !_windowsOwnsStation && _runningStation is not null &&
+    bool LiveStation() => _wanted && !_userOff && _runningStation is not null &&
         _runningStationConnected && _wifi == "connected" && _cfg.StationTapId.HasValue && _radio is { HasExited: false };
 
     internal static bool CanSwitchAwdl(NetMode previous, NetMode selected, bool liveModeSwitch, bool liveStation,
@@ -343,7 +343,7 @@ public sealed partial class Supervisor
                       "experimental Wi-Fi 6 for the station");
 
     /// <summary>
-    /// The user's manual card choice (Settings): a PCI hardware ID and a
+    /// The user's manual card choice (Settings): a PCI or USB hardware ID and a
     /// CardCatalog.ManualModels key, or "" and "" for automatic. Used only for a
     /// card the catalog does not recognize by its ID. Returns "" or why not.
     /// </summary>
