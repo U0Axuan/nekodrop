@@ -1,0 +1,107 @@
+name: AC3165
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.ac3165/**', '.github/workflows/ac3165.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ac3165-channel
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'U0Axuan/nekodrop' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+      ver: ${{ steps.sync.outputs.ver }}
+      up: ${{ steps.sync.outputs.up }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .ac3165/sync.sh
+  windows:
+    needs: sync
+    if: needs.sync.outputs.sha != ''
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+      - name: LAN installation and report fixtures
+        shell: powershell
+        run: |
+          foreach ($s in 'install','report') {
+            powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "installer\$s.ps1" -SelfTest
+            if ($LASTEXITCODE) { throw "$s failed" }
+          }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc,i686-pc-windows-msvc
+      - run: rustup default stable
+      - run: choco install innosetup --no-progress -y
+      - run: .\scripts\fetch-deps.ps1
+      - run: .\scripts\build-installer.ps1 -ClientBackend rust
+      - run: |
+          $exe = 'build\stage\nekodrop.exe'
+          $tests = @(& $exe --list-selftests | Where-Object { $_ })
+          if ($tests.Count -lt 30) { throw "Missing self-tests" }
+          foreach ($t in $tests) {
+            $p = Start-Process $exe -ArgumentList $t -PassThru -NoNewWindow
+            if (!$p.WaitForExit(180000)) { $p.Kill(); throw "$t hung" }
+            if ($p.ExitCode) { throw "$t failed" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ac3165
+          path: build/nekodrop-${{ needs.sync.outputs.ver }}-setup.exe
+          if-no-files-found: error
+  tests:
+    needs: sync
+    if: needs.sync.outputs.sha != ''
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.sync.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: ui
+        run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
+      - run: rustup update stable
+      - run: cargo +stable test --manifest-path rust/Cargo.toml --locked --workspace
+  publish:
+    needs: [sync, windows, tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ac3165
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.sync.outputs.ver }}
+          TARGET: ${{ needs.sync.outputs.sha }}
+          UPSTREAM: ${{ needs.sync.outputs.up }}
+        run: |
+          set -euo pipefail
+          file="nekodrop-$VERSION-setup.exe"
+          test -s "$file"
+          sha256sum "$file" > "$file.sha256"
+          gh release create "v$VERSION" "$file" "$file.sha256" --target "$TARGET" --latest --title "nekodrop AC 3165 v$VERSION" --notes "Windows x64 · AC 3165 小米互传适配版（未签名）。上游 $UPSTREAM 。SHA-256: $(cut -d' ' -f1 "$file.sha256")"
