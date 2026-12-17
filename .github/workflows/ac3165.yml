@@ -75,9 +75,9 @@ jobs:
         run: npm ci --no-fund --no-audit && npm run typecheck && npm run build
       - run: rustup update stable
       - run: cargo +stable test --manifest-path rust/Cargo.toml --locked --workspace
-      - run: cargo +stable build --manifest-path rust/Cargo.toml --locked -p nekodrop-desktop
+      - run: cargo +stable build --manifest-path rust/Cargo.toml --locked --release --workspace
       - run: |
-          $exe = 'rust\target\debug\nekodrop.exe'
+          $exe = 'rust\target\release\nekodrop.exe'
           $tests = @(& $exe --list-selftests | Where-Object { $_ })
           if ($tests.Count -lt 30) { throw "Missing self-tests" }
           foreach ($t in $tests) {
