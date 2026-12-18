@@ -16,6 +16,23 @@ const CHANNELS: [u64; 4] = [0, 6, 44, 149];
 mod tests {
     use super::{json, Options, CHANNELS, FLAGS};
     #[test]
+    fn pack_actions_follow_capabilities_and_hardware() {
+        let mut form=Options::default();
+        let mut frame=json!({"hardwareId":"A","supportedOptions":["highThroughput"],"pinChannel":0});
+        let values=json!({"highThroughput":true,"pinChannel":44});
+        form.stage(&frame,&values);
+        assert!(form.matches(&frame,&values,&json!({})));
+        assert_eq!(form.commands(&frame).unwrap(),[json!({"do":"high-throughput","on":true}),json!({"do":"pin-channel","channel":44})]);
+        let perf=json!({"airdrop.fileRead":384});
+        form.stage(&frame,&perf);
+        assert!(form.matches(&frame,&perf,&json!({})));
+        assert_eq!(form.commands(&frame).unwrap()[0]["values"]["airdrop"]["fileRead"],384);
+        frame["hardwareId"]=json!("B");
+        assert!(form.commands(&frame).is_err());
+        frame["hardwareId"]=json!("A");frame["supportedOptions"]=json!([]);
+        assert!(form.commands(&frame).is_err());
+    }
+    #[test]
     fn experimental_wire_contract() {
         let mut form = Options::default();
         let old = json!({});
@@ -89,6 +106,8 @@ pub struct Options {
     card: Option<String>,
     model: Option<String>,
     flags: [Option<bool>; 5],
+    hardware_id: Option<String>,
+    transfer: Value,
     channel: Option<u64>,
     pending: bool,
 }
@@ -150,6 +169,27 @@ fn choices(data: &Value, index: usize) -> Vec<(String, String)> {
         .collect()
 }
 impl Options {
+    fn matches(&self,frame:&Value,settings:&Value,transfer:&Value)->bool{
+        settings.as_object().is_some_and(|values|values.iter().all(|(key,v)|{
+            if let Some((p,k))=nekodrop_transfer::tuning::field(key){
+                return self.transfer[p].get(k).unwrap_or(&transfer[p][k])==v
+            }
+            if key=="pinChannel"{return self.channel.unwrap_or_else(||channel(frame))==*v}
+            FLAGS.iter().position(|(k,_)|k==key).is_some_and(|i|self.flags[i].unwrap_or_else(||current(frame,i))==*v)
+        }))
+    }
+    fn stage(&mut self, frame:&Value, settings:&Value){
+        for (key,v) in settings.as_object().into_iter().flatten(){
+            if let Some((p,k))=nekodrop_transfer::tuning::field(key){
+                self.transfer[p][k]=v.clone()
+            }
+        }
+        self.hardware_id=frame["hardwareId"].as_str().map(str::to_owned);
+        for (i,(k,_)) in FLAGS.iter().enumerate(){
+            if let Some(v)=settings[*k].as_bool(){self.flags[i]=(v!=current(frame,i)).then_some(v)}
+        }
+        if let Some(ch)=settings["pinChannel"].as_u64(){self.channel=(ch!=channel(frame)).then_some(ch)}
+    }
     fn selected(
         &self,
         state: &live::Snapshot,
@@ -186,7 +226,13 @@ impl Options {
         Some(json!({"do":"card-manual","hw":hw,"model":model}))
     }
     pub fn commands(&self, wifi: &Value) -> Result<Vec<Value>, String> {
+        if self.hardware_id.as_ref().is_some_and(|id|wifi["hardwareId"].as_str()!=Some(id.as_str())){
+            return Err(L::t("mcp.invalid"))
+        }
         let mut out = vec![];
+        if self.transfer.is_object(){
+            out.push(json!({"do":"experiment-transfer","hardwareId":self.hardware_id,"values":self.transfer}));
+        }
         for (i, (key, action)) in FLAGS.iter().enumerate() {
             if let Some(value) = self.flags[i] {
                 if !supported(wifi, key) {
@@ -456,7 +502,7 @@ impl Ui {
         for (i, (key, _)) in FLAGS.iter().enumerate() {
             let enabled = supported(frame, key);
             let title = L::t(&format!("set.{key}"));
-            let hint = L::t(&format!("set.{key}.short"));
+            let hint = forms::wrap_hint(cx, L::t(&format!("set.{key}.short")), 432.);
             let lines = wrapped_height(cx, &hint, 432., 12.).max(17.) * 16. / 17.;
             let height = lines + 24.;
             let on = options.flags[i].unwrap_or_else(|| current(frame, i));
@@ -476,7 +522,37 @@ impl Ui {
                 .child(at(31., y + height + 12., 490., 1.).bg(rgb(EDGE)));
             y += height + 28.;
         }
-        let hint = L::t("set.pinChannel.short");
+        for (i,(pack,feature)) in self.prefs.installed["experiments"].as_array().into_iter().flatten()
+            .filter(|p|p["hardware"].as_array().is_some_and(|a|a.iter().any(|id|id==&frame["hardwareId"])))
+            .flat_map(|p|p["features"].as_array().into_iter().flatten().map(move|f|(p,f))).enumerate(){
+            let Some(bindings)=feature["on"].as_object() else{continue};
+            let enabled=bindings.keys().all(|k|k=="pinChannel"||nekodrop_transfer::tuning::field(k).is_some()||frame["supportedOptions"].as_array().is_some_and(|a|a.iter().any(|v|v==k)));
+            let on=options.matches(frame,&feature["on"],&self.state.mcp.buffers);
+            let action=feature[if on{"off"}else{"on"}].clone();
+            let title=feature["name"].as_str().unwrap_or_default().to_string();
+            let hint=forms::wrap_hint(cx,format!("{} · {} · {}",pack["author"].as_str().unwrap_or_default(),feature["hint"].as_str().unwrap_or_default(),bindings.iter().map(|(k,v)|{
+                let label=if let Some((_,field))=nekodrop_transfer::tuning::field(k){
+                    format!("{}: {} → {} {}",k,feature["off"][k],v,if nekodrop_transfer::tuning::unit(field)=="KiB"{"KiB"}else{""})
+                }else if k=="pinChannel"{
+                    format!("{}: {} → {}",L::t("set.pinChannel"),feature["off"][k],v)
+                }else{
+                    format!("{} {}",L::t(&format!("set.{k}")),if v==true{"✓"}else{"×"})
+                };label
+            }).collect::<Vec<_>>().join(" + ")),432.);
+            let lines=wrapped_height(cx,&hint,432.,12.).max(17.)*16./17.;
+            let height=lines+24.;
+            let toggle=pages::toggle(482.,y+height/2.-10.,on,self.still);
+            let mut row=div().child(txt(31.,y+8.,438.,title,13.,INK)).child(copy(31.,y+24.,432.,lines,hint));
+            let hw=frame["hardwareId"].clone();
+            if enabled{
+                row=row.child(click(toggle,124000+i,cx,move|s,_,_|{
+                    if s.state.wifi["hardwareId"]==hw{s.prefs.hardware.stage(&s.state.wifi,&action);}
+                }))
+            }else{row=row.child(toggle).opacity(0.5)}
+            controls=controls.child(row).child(at(31.,y+height+12.,490.,1.).bg(rgb(EDGE)));
+            y+=height+28.;
+        }
+        let hint = forms::wrap_hint(cx, L::t("set.pinChannel.short"), 334.);
         let lines = wrapped_height(cx, &hint, 334., 12.).max(34.) * 16. / 17.;
         let channel_y = y + (lines + 19.) / 2. - 14.;
         controls = controls
@@ -484,26 +560,11 @@ impl Ui {
             .child(copy(31., y + 19., 334., lines, hint))
             .child(self.combo(2, 377., channel_y, 144., cx));
         y += lines + 35.;
-        let extent = y + 86.;
+        let extent = y + 16.;
         d = d
             .h(px(extent))
             .child(panel(16., base, 520., y - base, 8., CARD))
-            .child(controls)
-            .child(panel(16., y + 10., 520., 60., 8., CARD))
-            .child(strong(txt(
-                31.,
-                y + 40.,
-                292.,
-                L::t("set.diagnostics"),
-                13.,
-                INK,
-            )))
-            .child(click(
-                button(356., y + 25., 165., 30., L::t("tray.report"), false),
-                80500,
-                cx,
-                |s, _, _| s.dispatch(live::Action::Report),
-            ));
+            .child(controls);
         if let Some(i) = options.open {
             if i == 2 {
                 return self.picker(d, 2, 377., channel_y, 144., extent, cx);

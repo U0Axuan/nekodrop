@@ -1263,6 +1263,9 @@ bool WifiStation::set_yield(bool on) {
 
 void WifiStation::on_ethernet(const uint8_t *frame, size_t len) {
   if (_state != State::Running || len < 14) return;
+  /* Windows' own traffic, counted before anything decides what to do with it:
+   * a page's first request is demand whether the link is paused or not. */
+  if (std::memcmp(frame + 6, _tap_mac.data(), 6) == 0) _tx_offered += len;
   if (_yield) {
     /* Buffer Windows TX in _tx_wait during macro-TDMA yield instead of dropping,
      * so TCP connections survive the 4.5 s AWDL burst and flush on resume. */

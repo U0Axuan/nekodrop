@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://nekodrop.studiozhe.com/">官网</a> · <a href="../../releases/latest">下载</a> · <a href="docs/ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="docs/COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="docs/SPONSOR.zh-CN.md">硬件补贴计划</a> · <a href="CHANGELOG.md">更新日志</a>
+  <a href="https://nekodrop.studiozhe.com/">官网</a> · <a href="../../releases/latest">下载</a> · <a href="docs/ARCHITECTURE.zh-CN.md">全景架构</a> · <a href="docs/COMPATIBILITY.zh-CN.md">网卡兼容性</a> · <a href="#自助适配网卡">自助适配网卡</a> · <a href="docs/SPONSOR.zh-CN.md">硬件补贴计划</a> · <a href="docs/wiki/MCP.md">AI 助手 · MCP</a> · <a href="CHANGELOG.md">更新日志</a>
 </p>
 
 <p align="center">
@@ -34,13 +34,16 @@
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/weekly?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift Weekly" width="250" height="55"/>
     </picture>
   </a>
-</p>
-
-<p align="center">
   <a href="https://trendshift.io/repositories/374013?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-374013" target="_blank" rel="noopener noreferrer">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23&amp;theme=dark"/>
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift" width="250" height="55"/>
+    </picture>
+  </a>
+  <a href="https://upstar.dev/r/zheznanohana/nekodrop" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows-dark.svg"/>
+      <img alt="Upstar: #1 Riser Of The Day in Windows, November 30, 2026" src="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows.svg" width="250" height="55"/>
     </picture>
   </a>
 </p>
@@ -66,7 +69,7 @@
 | **LocalSend**（v2，实验性） | Android · iOS · macOS · Windows · Linux | 需对端安装 LocalSend | 同局域网全平台兜底，支持双向 TLS 客户端证书，与 AirDrop 共用同一套雷达与发送界面（默认关闭） |
 | **跨生态规则中继**（可视化流向图） | AirDrop ⇄ OPPO 互传 ⇄ LocalSend 任意组合 | — | 将 Windows 电脑作为本地零配置桥接中转站：按设备配置单向/双向转发规则，仅规则内来源自动接收并无缝转发（Quick Share 与华为分享暂不参与中继） |
 
-## 全新 Rust + GPUI 原生前端（v3.3.4 稳定版）
+## 全新 Rust + GPUI 原生前端（v3.4.0 稳定版）
 
 从 `v3.3.0` 起，nekodrop **告别了旧版 C# WPF 与 .NET 运行时**，整套桌面前端用 **Rust + GPUI** 从零重写：
 
@@ -75,7 +78,18 @@
 - **Windows Fluent 质感 & 一体化侧栏交互**：原生支持 **Mica / Mica Alt / Acrylic** 磨砂与云母背景（尊重系统透明与高对比度设置），支持跟随系统 / 深色 / 浅色一键切换、卡片圆角实时调节与自定义主题包；首页与设置合二为一，侧栏展开时自动靠边避让任务栏，带非线性过渡动效，并提供雷达 / 列表 / 网格与「完全模仿访达」视图。
 - **富媒体系统通知**：接收图片直接出图、视频自动提取封面，B 站（含 `b23.tv`）与 YouTube 链接自动抓取标题与封面，在通知栏内即可一键接受、拒绝、打开或复制。
 
-> 当前稳定版为 **v3.3.4**。直接覆盖安装即可保留设置、账号、历史记录和插件。旧版 WPF 客户端仍可从 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0) 下载。
+> 当前稳定版为 **v3.4.0**。直接覆盖安装即可保留设置、账号、历史记录和插件。旧版 WPF 客户端仍可从 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0) 下载。
+
+## AI 助手 · MCP（[v3.4.1 预览版](https://github.com/zheznanohana/nekodrop/releases/tag/v3.4.1)）
+
+AI 助手默认不安装。安装时选中 **AI 助手 (MCP)**，点击侧栏闪电图标，开启服务并把配置提示词复制给客户端。可以直接问：“iPhone 搜不到电脑，帮我看看卡在哪一步？”
+
+- **诊断与修复**：查询服务日志分类和收发历史，从协议、网卡和传输事件查起，结合离线 Wiki 和仓库技能排查。读写分开授权。
+- **测试与调优**：两台电脑双端对测，或用手机实测；比较网卡参数变化前后的速度，试验结束自动恢复。
+- **调优配置**：按 KiB 试调七条传输路径的缓冲区，导出、导入或还原 `.nekotune`。通过商店或本地文件安装 [网卡实验包](docs/wiki/Experiments.md)，为匹配的网卡添加实验开关。
+- **反馈与协作**：先分析卡在哪一步，生成带系统、驱动和协议原始字段的 Markdown 排障报告。可把报告发到 QQ 用户群；使用 GitHub 时，助手会查重并起草补充评论、问题反馈、网卡适配申请或修复 PR。
+
+[连接 Codex、客户端配置、工具和测试流程 →](docs/wiki/MCP.md)
 
 ## 核心亮点
 
@@ -154,9 +168,12 @@
 | **Realtek** | `devourer` | RTL8852BE（`10EC:B852` / `B85B`） | 按需接管 | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>单机实测，双向 32–40 MB/s</sub> |
 | **Realtek** | `devourer` | RTL8822CE (`10EC:C822`) | 按需接管 | <img src="docs/badges/tier-silver.png" alt="Silver" height="24"><br><sub>单机已测双向，暂无聚合提速</sub> |
 | **Realtek** | `devourer` | RTL8832CU（USB，`2357:0150`，C8852C die） | 仅按需（WinUSB 接管，期间不上网） | <img src="docs/badges/tier-gold.png" alt="Gold" height="24"><br><sub>双向实测，发送峰值约 7.6 MB/s、接收约 20 MB/s</sub> |
+| **Realtek** | `devourer` | RTL8821CU（USB，`0BDA:C820`，Jaguar2 C8821C） | 仅按需（WinUSB 接管，5 GHz 40 MHz HT MCS7/40、2.4 GHz 20 MHz，期间不上网） | <img src="docs/badges/tier-bronze.png" alt="Bronze" height="24"><br><sub>🧪 实验性，本地适配（本仓库补丁）</sub> |
 | 其他 | — | 高通 Qualcomm、博通 Broadcom、Lunar Lake 上的 Intel BE211（`8086:A840`）、老款 Intel 9260 / 9560（8–9 代平台）、其他 USB 网卡 | — | <img src="docs/badges/tier-unsupported.png" alt="Unsupported" height="24"> |
 
-> **USB 网卡（实验性）**：Realtek RTL8832CU（USB，`2357:0150`）经 WinUSB 绑定后由 `nekodrop-radio-rtl.exe --usb 2357:0150` 驱动，仅按需接管：绑定与接管需管理员权限，AirDrop 期间该卡不上网，传完交还 Realtek / TP-Link 原厂驱动；断电重插后若停在驱动光盘模式，取卡时自动切回网卡模式。已与 iPhone 实测双向 AirDrop（PC→iPhone 峰值约 7.6 MB/s、iPhone→PC 约 20 MB/s），按需双向稳定、传完正常交还 Wi-Fi，定 Gold。其余 USB 网卡仍待适配。
+> **USB 网卡（实验性）**：Realtek RTL8832CU（USB，`2357:0150`）经 WinUSB 绑定后由 `nekodrop-radio-rtl.exe --usb 2357:0150` 驱动，仅按需接管：绑定与接管需管理员权限，AirDrop 期间该卡不上网，传完交还 Realtek / TP-Link 原厂驱动；断电重插后若停在驱动光盘模式，取卡时自动切回网卡模式。已与 iPhone 实测双向 AirDrop（PC→iPhone 峰值约 7.6 MB/s、iPhone→PC 约 20 MB/s），按需双向稳定、传完正常交还 Wi-Fi，定 Gold。另有 **Realtek RTL8821CU（USB，`0BDA:C820`）**，见下方注意。
+
+> **RTL8821CU 注意**：使用前**必须禁用内置 `MI_00` 蓝牙**，并搭配**支持 LE 外设角色的外置 BLE 适配器**。启用 Realtek 蓝牙驱动后 radio 会停在 `polling FW boot`，且内置蓝牙不支持 LE 外设角色；否则可能“装得上但扫不到设备”。仅按需接管（5 GHz 40 MHz HT MCS7/40、2.4 GHz 20 MHz），实测约 1.5–2.9 MB/s，仍为实验性。
 
 > **晋级与降级**：任一型号在提交对应标准的真机诊断报告与测速记录后即可晋级（Bronze → Silver → Gold → Platinum → Diamond）；若出现严重回归且长期无人维护，将降回对应等级。
 > 未列出的无线网卡暂不支持 AWDL。完整 PCI ID、固件版本与适配新网卡指南见 **[网卡兼容性](docs/COMPATIBILITY.zh-CN.md)** · **[网卡状态与适配新网卡](docs/CARDS.zh-CN.md)**。

@@ -214,6 +214,8 @@ impl Ui {
                 let grab = if within >= 0. && within <= thumb { within } else { thumb / 2. };
                 let drag = ThumbDrag { origin: top + grab, travel };
                 ui.glide = Default::default();
+                #[cfg(windows)]
+                touch::claim_drag();
                 ui.thumb_drag = Some(drag);
                 ui.scroll.set_offset(point(px(0.), px(-drag.offset(y, max))));
                 cx.stop_propagation();
@@ -579,6 +581,7 @@ impl Ui {
         self.language_open=None;
         super::preferences::with_update_source(self, |d| d.open = false);
         if i==6 {self.fetch_cards()}
+        if self.tab==8 || i==8 {self.prefs.message.clear();}
         self.tab=i;
         if i==5 && self.prefs.shop.catalog.is_null(){self.fetch(cx)}
         self.scroll=ScrollHandle::new();
@@ -607,7 +610,7 @@ impl Ui {
                 }
             }));
         }
-        let (cards,anchors)=if self.tab==0 {self.general_page(cx)}else{(self.section(cx),[0.;2])};
+        let (cards,anchors)=if self.tab==0 {self.general_page(cx)}else{(self.section(win, cx),[0.;3])};
         let root=d;
         let mut d=at(left,0.,forms::WIDTH,height);
         let pending = self.tab == 4 && self.pending_modules().is_some();
@@ -627,7 +630,17 @@ impl Ui {
                 .overflow_y_scroll()
                 .child(cards.on_scroll_wheel(cx.listener(Self::wheel))),
         )
-        .child(self.scrollbar(546., 5., top, viewport, thumb, cx))
+        .child(self.scrollbar(546., 5., top, viewport, thumb, cx));
+        if self.tab == 8 {
+            let message = if self.prefs.message.is_empty() { L::t("mcp.immediate") } else { self.prefs.message.clone() };
+            return root.child(d.child(txt(16.,footer+28.,402.,message,12.,SUB))
+                .child(click(button(446.,footer+12.,90.,32.,L::t("mcp.done"),true),91207,cx,|s,w,cx|{
+                    if let Some(parent)=s.nav.parent.clone(){
+                        w.defer(cx,move|w,cx|{let _=parent.update(cx,|ui,cx|ui.navigate(None,w,cx));});
+                    }
+                })));
+        }
+        d=d
         .child(txt(16., footer+28., footer_msg_w, self.prefs.message.clone(), 12., SUB))
         .child(click(
             button(cancel_x, footer+12., cancel_w, 32., cancel_label, false),
@@ -671,35 +684,39 @@ impl Ui {
     /// 语言下拉面板：挂在设置窗口根节点上，避免被滚动视口裁剪，
     /// 同时保证它画在页脚和其它卡片之上。
     fn language_overlay(&self, d: Div, which: u8, anchor:f32, height:f32, cx: &mut Context<Self>) -> Div {
-        let choices = locale_choices();
+        let font_menu = which == 2;
+        let choices = if font_menu { fonts::choices() } else { locale_choices() };
+        let width = if font_menu { 264. } else { 160. };
         let scroll = f32::from(self.scroll.offset().y);
         let trigger_top = anchor+scroll;
         let h = (8.+choices.len() as f32*28.).min((height-56.).max(40.));
         let below=trigger_top+36.;
         let y=if below+h<=height-4. {below}else{(trigger_top-h-4.).max(44.)};
-        let current = if which == 0 {
-            &self.language
-        } else {
-            &self.sort_language
+        let current = match which {
+            0 => &self.language,
+            1 => &self.sort_language,
+            _ => self.prefs.general.ui_font.as_ref().unwrap_or(&self.state.ui_font),
         };
         let selected = choices.iter().position(|(c, _)| c == current).unwrap_or(0);
-        let mut menu = panel(360., y, 160., h, 6., CARD).shadow_md().occlude().id("locale-menu").overflow_y_scroll();
+        let mut menu = panel(520. - width, y, width, h, 6., CARD).shadow_md().occlude().id(("settings-menu", which as usize)).overflow_y_scroll();
         for (i, (code, name)) in choices.into_iter().enumerate() {
             let sel = i == selected;
-            let mut row = at(4., 4. + i as f32 * 28., 152., 28.).rounded(px(5.));
+            let mut row = at(4., 4. + i as f32 * 28., width - 8., 28.).rounded(px(5.));
             if sel {
                 row = row.bg(rgb(TINT));
             }
-            let id = if which == 0 { 962 + i } else { 972 + i };
+            let id = 94600 + which as usize * 100 + i;
             let entry = click(row, id, cx, move |s, _, _| {
-                if which == 0 {
+                if font_menu {
+                    s.prefs.general.ui_font = Some(code.clone());
+                } else if which == 0 {
                     s.language = code.clone();
                 } else {
                     s.sort_language = code.clone();
                 }
                 s.language_open = None;
             });
-            let text = txt(8., 14., 136., name, 12., if sel { TEAL } else { INK });
+            let text = txt(8., 14., width - 24., name, 12., if sel { TEAL } else { INK });
             let text = if sel { strong(text) } else { text };
             menu = menu.child(entry.child(text));
         }

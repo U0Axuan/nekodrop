@@ -21,7 +21,8 @@ pub(super) fn peer_status(peer: &serde_json::Value) -> &str {
 // Place side offers outside the central computer's 80px exclusion zone.
 fn offer_span(w:f32, h:f32, x:f32, top:f32, height:f32, wide:bool) -> (f32,f32) {
     let mid = w * 0.5;
-    let near_hub = top < h * 0.5 + 54. && top + height > h * 0.5 - 40.;
+    let hub = super::radar::hub_y(h);
+    let near_hub = top < hub + 54. && top + height > hub - 40.;
     let width = if wide { 224. } else { 140. };
     if !near_hub || mid < 180. {
         return ((x - width * 0.5).clamp(4., (w - width - 4.).max(4.)),width);
@@ -155,9 +156,8 @@ impl Ui {
             }
             if radar {
                 let (dx, dy) = track.map_or_else(|| node(i, n, r), |t| t.position(r, self.still));
-                let dx = dx * super::radar::peer_x_scale(w,r,n);
-                let label_width=super::radar::caption_width(dx,w,n);
-                let (x, y) = (w / 2. + dx, h / 2. + dy);
+                let label_width=super::radar::caption_width(dx,dy,w,n,r);
+                let (x, y) = (w / 2. + dx, super::radar::hub_y(h) + dy);
                 let t = if done && animated {
                     track.map_or(1., |p| p.completed.elapsed().as_secs_f32())
                 } else {
@@ -234,16 +234,18 @@ impl Ui {
                     let alpha = if animated { (offer / 0.2).min(1.) } else { 1. };
                     let text = field(ask, "wants");
                     let wide = text.chars().count() > 11;
-                    let bh = if wide { 94. } else { 70. };
+                    let bh = if !wide { 70. } else if n == 4 { 76. } else { 94. };
                     let below = y < bh + if self.page == Main { 55. } else { 35. };
                     let top = if below { y + 55. } else { y - 36. - bh };
                     let (left, bw) = offer_span(w, h, x, top, bh, wide);
                     // With a single sender, point sideways at the avatar instead
                     // of letting the tail float over an empty part of the orbit.
-                    let side = (n == 1 || (dx.abs()<1. && dy<0.)) && x + 39. + bw <= w - 5.;
+                    let bw = if n == 1 { bw.min((w - x - 46.).max(116.)) } else { bw };
+                    let side = n == 1 && x + 39. + bw <= w - 5.;
                     let left = if side { x + 39. } else { left + bw * (1. - k) * 0.5 };
                     let top = if side {
-                        (y - bh * k * 0.5).max(30.)
+                        // End above the sender's name, including long names.
+                        (y + 24. - bh * k).max(8.)
                     } else if below { top } else { top + bh * (1. - k) };
                     let (bw, bh) = (bw * k, bh * k);
                     let tip = x.clamp(left + 15., left + bw - 15.);
@@ -254,7 +256,7 @@ impl Ui {
                         .child(
                             at(
                                 6. * k,
-                                if wide { 8. * k } else { 12. * k },
+                                if wide && n == 4 { 3. * k } else if wide { 8. * k } else { 12. * k },
                                 bw - 12. * k,
                                 bh - 42. * k,
                             )

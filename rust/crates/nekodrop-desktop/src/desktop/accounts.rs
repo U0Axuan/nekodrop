@@ -3,6 +3,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use nekodrop_core::{
     appleid::{AppleIdSession, AppleIdentity, MacImport, MacImportError, SignInResult},
     identity::{country_code_for_region, import_contacts_vcf},
+    modules::{load_enabled_modules, Modules},
     xiaomi_account::XiaomiLyraAccountManager as Lyra,
 };
 use std::{
@@ -22,7 +23,7 @@ struct Login {
 #[derive(Default)]
 pub(super) struct Accounts {
     apple: AsyncMutex<Option<Login>>,
-    xiaomi: AsyncMutex<Option<tokio::task::JoinHandle<Result<String, String>>>>,
+    pub(super) xiaomi: AsyncMutex<Option<tokio::task::JoinHandle<Result<String, String>>>>,
 }
 fn country() -> &'static str {
     let mut locale = [0u16; 85];
@@ -66,10 +67,23 @@ impl Desktop {
         Ok(json!({"saved":true}))
     }
     fn helper(&self, mode: &str) -> Result<Command, String> {
+        let settings = self.core.settings().map_err(err)?;
+        let modules_file = self
+            .core
+            .paths()
+            .plugins
+            .with_file_name("modules.json");
+        let plus = load_enabled_modules(&modules_file).has(Modules::APPLE_ID_PLUS)
+            && settings.apple_id_plus_on;
+        let (folder, name) = if plus {
+            ("appleid-plus", "appleid-plus.exe")
+        } else {
+            ("appleid", "appleid.exe")
+        };
         let exe = std::env::current_exe()
             .map_err(err)?
-            .with_file_name("appleid")
-            .join("appleid.exe");
+            .with_file_name(folder)
+            .join(name);
         if !exe.is_file() {
             return Err(L::t("aid.noTool"));
         }
@@ -87,7 +101,6 @@ impl Desktop {
             .env("APPLEID_OUT", &out)
             .env("APPLEID_LOG", out.join("appleid.log"))
             .env("APPLEID_CC", country());
-        let settings = self.core.settings().map_err(err)?;
         for (key, value) in [
             ("APPLEID_CLIENT_INFO", &settings.apple_id_client_info),
             ("APPLEID_USER_AGENT", &settings.apple_id_user_agent),
@@ -294,6 +307,13 @@ impl Desktop {
                 }
                 self.account_patch(&json!({"AppleIdOn":true}))
             }
+            "xiaomi_lyra_start_qr_login" | "xiaomi_lyra_poll_login"
+                if !self.core.module_enabled(nekodrop_core::modules::Modules::XIAOMI) => {
+                if let Some(task) = self.accounts.xiaomi.lock().await.take() {
+                    task.abort();
+                }
+                Err("小米互传模块未安装".into())
+            }
             "xiaomi_lyra_start_qr_login" => {
                 let mut slot = self.accounts.xiaomi.lock().await;
                 if let Some(task) = slot.take() {
@@ -323,8 +343,10 @@ impl Desktop {
                 Ok(xiaomi())
             }
             "xiaomi_lyra_logout" => {
-                if let Some(task) = self.accounts.xiaomi.lock().await.take() {
+                let mut slot = self.accounts.xiaomi.lock().await;
+                if let Some(task) = slot.take() {
                     task.abort();
+                    let _ = task.await;
                 }
                 Lyra::sign_out();
                 Ok(Value::Null)

@@ -4,6 +4,8 @@
 
 <h1 align="center">nekodrop</h1>
 
+<p align="center"><a href="../wiki/MCP-en.md">MCP · v3.4.1 Preview</a></p>
+
 <p align="center">
   <b>노트북 내장 Wi-Fi 카드로 Windows에서 Wi-Fi 인터넷 연결을 유지한 채 네이티브 AirDrop 송수신 —<br>여기에 OPPO Share, Xiaomi Share, Google Quick Share, Huawei Share, LocalSend 및 규칙 기반 크로스 생태계 중계까지 지원합니다.</b><br>
   USB 동글 불필요, Secure Boot 해제 불필요, Linux 가상머신 불필요, Mac 불필요.
@@ -34,13 +36,16 @@
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/weekly?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift Weekly" width="250" height="55"/>
     </picture>
   </a>
-</p>
-
-<p align="center">
   <a href="https://trendshift.io/repositories/374013?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-374013" target="_blank" rel="noopener noreferrer">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23&amp;theme=dark"/>
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift" width="250" height="55"/>
+    </picture>
+  </a>
+  <a href="https://upstar.dev/r/zheznanohana/nekodrop" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows-dark.svg"/>
+      <img alt="Upstar: #1 Riser Of The Day in Windows, November 30, 2026" src="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows.svg" width="250" height="55"/>
     </picture>
   </a>
 </p>
@@ -66,7 +71,7 @@
 | **LocalSend** (v2, 실험적) | Android · iOS · macOS · Windows · Linux | 상대에 LocalSend 필요 | 상호 TLS 클라이언트 인증서를 지원하는 범용 LAN 폴백, AirDrop과 동일한 레이더 및 전송 UI 공유(기본 꺼짐) |
 | **규칙 기반 크로스 생태계 중계** (흐름도 지원) | AirDrop ⇄ OPPO Share ⇄ LocalSend 모든 조합 | — | Windows PC를 설정 없는 로컬 브리지로 활용: 기기별 단방향/양방향 전달 규칙을 설정하면 일치하는 출처만 자동 수신 및 중계(Quick Share와 Huawei Share는 현재 미지원) |
 
-## 완전히 새로운 Rust + GPUI 네이티브 프론트엔드 (v3.3.4 안정 버전)
+## 완전히 새로운 Rust + GPUI 네이티브 프론트엔드 (v3.4.0 안정 버전)
 
 `v3.3.0`부터 nekodrop은 **기존 C# WPF 클라이언트와 .NET 런타임을 완전히 버리고** 데스크톱 프론트엔드를 **Rust + GPUI**로 처음부터 다시 작성했습니다:
 
@@ -75,7 +80,7 @@
 - **Windows Fluent 질감 & 통합 사이드바 UX:** 네이티브 **Mica / Mica Alt / Acrylic** 배경(시스템 투명도·고대비 설정 준수), 시스템/다크/라이트 즉시 전환, 카드 모서리 둥글기 실시간 조절, 테마 팩을 지원합니다. 홈과 설정을 하나의 확장형 사이드바 창으로 통합했고, 레이더 / 리스트 / 그리드 및 「Finder 스타일」 AirDrop 뷰를 제공합니다.
 - **리치 Windows 알림:** 사진 미리보기, 동영상 썸네일 추출, Bilibili(`b23.tv`)·YouTube 링크 제목 및 커버 미리보기를 지원하며 알림에서 바로 수락·거절·열기·복사가 가능합니다.
 
-> 현재 안정 버전은 **v3.3.4**입니다. 덮어쓰기 설치 시 설정, 계정, 기록 및 플러그인이 유지됩니다. 이전 WPF 버전은 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0)에서 다운로드할 수 있습니다.
+> 현재 안정 버전은 **v3.4.0**입니다. 덮어쓰기 설치 시 설정, 계정, 기록 및 플러그인이 유지됩니다. 이전 WPF 버전은 [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0)에서 다운로드할 수 있습니다.
 
 ## 주요 특징
 

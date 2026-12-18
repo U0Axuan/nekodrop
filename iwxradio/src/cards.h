@@ -224,6 +224,11 @@ inline CardInfo select(uint16_t device, uint32_t hw_rev, uint32_t rf_id, uint32_
         c.vht_1ss = true;
         c.wh = true;
         c.mld_tx_agg = true;
+        /* The ADDBA exchange after our own DELBA is never answered again on
+         * this radio (2026-12-14 17:10: asks 161, agreed 1 -- the first
+         * session agrees, every later ask times out 20 times). Keep the
+         * session between transfers like BE200 does. */
+        c.mld_agg_keep_session = true;
         c.known = true;
         return c;
       }

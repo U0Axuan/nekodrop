@@ -623,7 +623,7 @@ pub struct ShellPluginMenuGroup {
 pub struct ShellUiSnapshot {
     #[serde(default)]
     pub staged: Vec<String>,
-    pub air_state: String, // "ready" | "starting" | "standby" | "off" | "error" | "service_stopped" | "no_adapter"
+    pub air_state: String, // "on" | "ready" | "starting" | "standby" | "off" | "error" | "service_stopped" | "no_adapter"
     pub allow_discoverable: bool,
     pub auto_accept_mode: String, // "off" | "contacts" | "everyone"
     pub mode: String,             // "concurrent" | "ondemand" | "off"

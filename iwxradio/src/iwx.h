@@ -234,8 +234,17 @@ public:
   void sta_kick_tx();
   bool sta_add_rx_ba(unsigned tid, uint16_t ssn, uint16_t window);
   bool sta_remove_rx_ba(unsigned tid);
-  /* Station TX A-MPDU / Block Ack on TID 0 (QoS Data, gated by DataPlaneAccel). */
-  bool sta_tx_agg_capable() const { return _sta_aggq.count > 0; }
+  /* Station TX A-MPDU / Block Ack on TID 0 (QoS Data, gated by DataPlaneAccel).
+   * Never on the Bz/WH radio (BE211, vht_1ss): opening the station's own TX
+   * Block Ack with the access point (ADDBA to the AP) asserts this firmware
+   * about 0.4 s later. 2026-12-14 19:55:35, 20:08:18 and 20:12:31 each read
+   * "station: TX Block Ack on TID 0 open (window 64, agg_seq 0)" and then
+   * "firmware/DMA error: MSIX_HW 0x00000020 (SW_ERR_BZ)", after which the
+   * radio returned the card to Windows and the Wi-Fi link was gone. Receive
+   * Block Acks from the AP are unaffected (they open at association without
+   * an error), so AP downloads keep their aggregation and only our upload
+   * stays on single MPDUs. */
+  bool sta_tx_agg_capable() const { return _sta_aggq.count > 0 && !_card.vht_1ss; }
   bool sta_tx_agg_setup();
   bool sta_tx_agg_enable(bool on);
   bool sta_tx_agg_flush();

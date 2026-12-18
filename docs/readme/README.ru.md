@@ -4,6 +4,8 @@
 
 <h1 align="center">nekodrop</h1>
 
+<p align="center"><a href="../wiki/MCP-en.md">MCP · v3.4.1 Preview</a></p>
+
 <p align="center">
   <b>Нативный AirDrop на Windows через встроенный Wi-Fi адаптер ноутбука без отключения интернета —<br>плюс OPPO Share, Xiaomi Share, Google Quick Share, Huawei Share, LocalSend и межэкосистемный ретранслятор по правилам.</b><br>
   Без USB-свистка, без отключения Secure Boot, без Linux-виртуалки и без Mac.
@@ -34,13 +36,16 @@
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/weekly?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift Weekly" width="250" height="55"/>
     </picture>
   </a>
-</p>
-
-<p align="center">
   <a href="https://trendshift.io/repositories/374013?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-374013" target="_blank" rel="noopener noreferrer">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23&amp;theme=dark"/>
       <img src="https://trendshift.io/api/badge/trendshift/repositories/374013/daily?language=C%23" alt="zheznanohana%2Fnekodrop | Trendshift" width="250" height="55"/>
+    </picture>
+  </a>
+  <a href="https://upstar.dev/r/zheznanohana/nekodrop" target="_blank" rel="noopener noreferrer">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows-dark.svg"/>
+      <img alt="Upstar: #1 Riser Of The Day in Windows, November 30, 2026" src="https://upstar.dev/badge/zheznanohana/nekodrop/day/windows.svg" width="250" height="55"/>
     </picture>
   </a>
 </p>
@@ -66,7 +71,7 @@
 | **LocalSend** (v2, эксперим.) | Android · iOS · macOS · Windows · Linux | Нужен LocalSend | Универсальный LAN-вариант с взаимными TLS-сертификатами, использующий тот же радар и интерфейс отправки, что и AirDrop (выкл. по умолчанию) |
 | **Релей по правилам** (схема потоков) | Любая пара AirDrop ⇄ OPPO Share ⇄ LocalSend | — | Превращает ПК на Windows в локальный мост без настройки: односторонние или двусторонние правила по устройствам; подходящие источники принимаются и пересылаются автоматически (Quick Share и Huawei Share пока не участвуют) |
 
-## Полностью новый нативный фронтенд на Rust + GPUI (v3.3.4 стабильная версия)
+## Полностью новый нативный фронтенд на Rust + GPUI (v3.4.0 стабильная версия)
 
 Начиная с `v3.3.0`, nekodrop **отказался от старого клиента C# WPF и среды .NET** — десктопный интерфейс полностью переписан с нуля на **Rust + GPUI**:
 
@@ -75,7 +80,7 @@
 - **Эффекты Windows Fluent и единая боковая панель:** нативная поддержка **Mica / Mica Alt / Acrylic** (с учётом системной прозрачности и высокой контрастности), мгновенное переключение Системная / Тёмная / Светлая тема, живая настройка скругления карточек и пакеты тем. Главная и Настройки объединены в одно плавно раскрывающееся окно, доступны радар / список / сетка и вид «как в Finder».
 - **Расширенные уведомления Windows:** предпросмотр фото, обложки видео, заголовки и превью ссылок Bilibili (`b23.tv`) и YouTube — принять, отклонить, открыть или скопировать можно прямо из уведомления.
 
-> Текущая стабильная версия — **v3.3.4**. Установка поверх предыдущей версии сохраняет настройки, учётные записи, историю и плагины. Прежний клиент WPF доступен в выпуске [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0).
+> Текущая стабильная версия — **v3.4.0**. Установка поверх предыдущей версии сохраняет настройки, учётные записи, историю и плагины. Прежний клиент WPF доступен в выпуске [v3.2.0](https://github.com/zheznanohana/nekodrop/releases/tag/v3.2.0).
 
 ## Главные особенности
 

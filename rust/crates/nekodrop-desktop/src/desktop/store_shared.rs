@@ -1,7 +1,7 @@
 use super::*;
 use nekodrop_contracts::plugin_manifest::{permissions, PluginManifest};
 use nekodrop_core::{
-    modules::ModuleSettingsStore,
+    modules::{load_enabled_modules, ModuleSettingsStore, Modules},
     plugin_host::PluginHost,
     plugin_installer::PluginInstaller,
     store::{StoreCatalog, StoreEntry, ThemeEntry},
@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, path::Path};
 pub(super) struct Catalog {
     packages: Vec<StoreEntry>,
     pub themes: Vec<ThemeEntry>,
+    pub experiments: Vec<Value>,
     #[allow(dead_code)] // Used by the webview update controller only.
     pub(super) release: Option<updater::Release>,
 }
@@ -171,7 +172,8 @@ impl Desktop {
             "fetch_store_catalog" => {
                 let sources: Vec<String> =
                     serde_json::from_value(a["sources"].clone()).map_err(err)?;
-                let (entries, themes, errors) = StoreCatalog::load(&sources).await;
+                let mut experiments=Vec::new();
+                let (entries, themes, errors) = StoreCatalog::load_collect(&sources,"https://raw.githubusercontent.com/","https://api.github.com/",&mut experiments).await;
                 let installed = self.core.plugins(None);
                 let host=PluginHost::load(&self.core.paths().plugins);
                 let mut updates=Vec::new();
@@ -211,12 +213,13 @@ impl Desktop {
                 let mut cache = self.catalog.lock().unwrap();
                 cache.packages = entries;
                 cache.themes = themes;
+                cache.experiments=experiments.clone();
                 let errors = errors
                     .into_iter()
                     .enumerate()
                     .map(|(i, msg)| (i.to_string(), msg))
                     .collect::<BTreeMap<_, _>>();
-                Ok(json!({"plugins":plugins,"themes":theme_list,"errors":errors}))
+                Ok(json!({"plugins":plugins,"themes":theme_list,"experiments":experiments,"errors":errors}))
             }
             "install_store_plugin"
             | "update_all_plugins"
@@ -225,6 +228,12 @@ impl Desktop {
             | "set_builtin_modules" => {
                 let tmp = tempfile::tempdir().map_err(err)?;
                 let mut ids = Vec::new();
+                let before_modules = if cmd == "set_builtin_modules" {
+                    let path = self.core.paths().plugins.with_file_name("modules.json");
+                    Some(load_enabled_modules(&path))
+                } else {
+                    None
+                };
                 let args = match cmd {
                     "install_store_plugin" => {
                         let entry = find_package(self, &a["entry"])?;
@@ -287,6 +296,43 @@ impl Desktop {
                     self.core.reload_plugins();
                 }
                 drop(change);
+                if let Some(before) = before_modules {
+                    let path = self.core.paths().plugins.with_file_name("modules.json");
+                    let after = load_enabled_modules(&path);
+                    let mut patch = json!({});
+                    for (id, key) in [
+                        (Modules::APPLE_ID_PLUS, "AppleIdPlusOn"),
+                        (Modules::FINDER, "FinderLook"),
+                        (Modules::RELAY, "RelayOn"),
+                        (Modules::LOCAL_SEND, "LocalSendOn"),
+                        (Modules::QUICK_SHARE, "QuickShareOn"),
+                        (Modules::HUAWEI, "HuaweiShareOn"),
+                        (Modules::XIAOMI, "XiaomiShareOn"),
+                        (Modules::MTA, "MtaOn"),
+                    ] {
+                        // A fresh account helper installation is not consent.
+                        if before.has(id) != after.has(id)
+                            && (!after.has(id) || id == Modules::APPLE_ID_PLUS || id == Modules::FINDER)
+                        {
+                            patch[key] = json!(false);
+                        }
+                    }
+                    if patch != json!({}) {
+                        self.core.update_settings(&patch).map_err(err)?;
+                    }
+                    if before.listed(Modules::CLASH) != after.listed(Modules::CLASH) {
+                        let app = path.parent().ok_or("missing app folder")?.to_owned();
+                        let enable = after.listed(Modules::CLASH);
+                        if !enable || self.core.settings().map_err(err)?.clash_link != "off" {
+                            let ok = tokio::task::spawn_blocking(move || {
+                                use nekodrop_win_platform::clash_tun;
+                                if enable { clash_tun::start_watcher(&app) }
+                                else { clash_tun::stop_watcher(&app) }
+                            }).await.map_err(err)?;
+                            if !ok { return Err("Clash TUN watcher update failed".into()); }
+                        }
+                    }
+                }
                 Ok(json!(message))
             }
             _ => Err("unknown store command".into()),

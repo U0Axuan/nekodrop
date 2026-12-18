@@ -95,6 +95,7 @@ $WifiChips = @{
   '10EC:B85B' = @('supported-rtl', 'Realtek RTL8852BE')
   '10EC:B851' = @('rtl', 'Realtek RTL8851BE')
   '10EC:8922' = @('supported-rtw89', 'Realtek RTL8922AE')
+  '10EC:892B' = @('supported-rtw89', 'Realtek RTL8922AE-VS')
   '10EC:C822' = @('supported-rtl', 'Realtek RTL8822CE (experimental)')
   '10EC:B822' = @('rtl', 'Realtek RTL8822BE')
   '10EC:C821' = @('rtl', 'Realtek RTL8821CE')
@@ -135,6 +136,8 @@ $WifiChips = @{
   # TP-Link USB adapters (Realtek silicon under TP-Link's own USB VID), driven
   # over libusb/WinUSB. The RTL8832CU is the C8852C die the RTL backend runs.
   '2357:0150' = @('supported-rtl-usb', 'TP-Link RTL8832CU (USB)')
+  # Realtek RTL8821CU (USB 0BDA:C820, MI_02 WLAN function, Jaguar2 C8821C).
+  '0BDA:C820' = @('supported-rtl-usb', 'Realtek RTL8821CU (USB, experimental)')
 }
 # kind -> what the report says, and a hint for the reader (may be empty).
 $WifiKinds = @{
@@ -180,7 +183,12 @@ function Classify-WifiCard([string]$InstanceId, [string]$FriendlyName = '') {
     # A USB adapter nekodrop drives (its ID is in the table with a supported
     # kind); every other USB adapter stays unsupported.
     $key = $vendor + ':' + $device
-    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*') {
+    # 0BDA:C820 is composite: MI_02 is the WLAN function; MI_00 is Bluetooth
+    # and any other interface must not be classified as the Wi-Fi card.
+    $usbFunction = ''
+    if ($id -match '&MI_([0-9A-F]{2})(?=&|\\|$)') { $usbFunction = $Matches[1] }
+    $wifiFunction = -not ($key -eq '0BDA:C820' -and $usbFunction -and $usbFunction -ne '02')
+    if ($vendor -and $WifiChips.ContainsKey($key) -and $WifiChips[$key][0] -like 'supported*' -and $wifiFunction) {
       $kind = $WifiChips[$key][0]; $chip = $WifiChips[$key][1]
     } else { $kind = 'usb' }
   }
@@ -227,7 +235,7 @@ function Test-KnownWifiId([string]$InstanceId) {
 # The supported-card check: exact Intel, Realtek, MediaTek and TP-Link USB IDs,
 # with a 4-hex boundary so a 5-digit device ID (e.g. DEV_43F01, DEV_C8520 or
 # PID_01500) can never match.
-$SupportedCardPattern = '^(?:PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\VID_2357&PID_0150)(?=&|\\|$)'
+$SupportedCardPattern = '^(?:PCI\\(?:VEN_8086&DEV_(' + ($SupportedIntelIds -join '|') + ')|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922|892B)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\(?:VID_2357&PID_0150|VID_0BDA&PID_C820))(?=&|\\|$)'
 # 8086:7740 is the Arrow Lake CNVi slot. Which radio module sits on it (AX203
 # HR, AX211 GF, BE201/BE211 Wi-Fi 7) the radio only reads at bring-up, so the
 # card failed there with "unsupported card: Bz with RF type ..." (#30). Intel's
@@ -242,8 +250,12 @@ function Format-CnviWifi7Message($dev) {
   $name = (ConvertTo-AsciiText "$($dev.FriendlyName)").Trim()
   return "This PC's Intel card ($name, PCI\VEN_8086&DEV_7740) carries a Wi-Fi 7 radio. On this ID nekodrop runs only the AX203, AX211 and BE201 radios; nekodrop cannot run here."
 }
+function Test-NonWifiRtl8821Function([string]$InstanceId) {
+  return ("$InstanceId" -match '^USB\\VID_0BDA&PID_C820&MI_(?!02(?=&|\\|$))[0-9A-F]{2}(?=&|\\|$)')
+}
 function Test-SupportedWifiCard($dev) {
-  return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-UnportedCnviRadio $dev) -and
+  return ($dev.InstanceId -match $SupportedCardPattern -and -not (Test-NonWifiRtl8821Function $dev.InstanceId) -and
+          -not (Test-UnportedCnviRadio $dev) -and
           -not (Test-UnportedBe211 $dev.InstanceId $dev.FriendlyName))
 }
 
@@ -362,21 +374,24 @@ function Select-BlockingNekoDropFirewallRules($rules, [string]$installDir) {
 # modules.json only says which are on. The client's --plugin-selftest checks that
 # this list matches Modules.All and app/client/modules/*/plugin.json.
 $NekoModules = @('quickshare', 'huaweishare', 'xiaomi', 'localsend', 'mta', 'relay', 'clash',
-                 'themes', 'dragfloat', 'finder', 'radar', 'list', 'grid')
+                 'themes', 'dragfloat', 'finder', 'radar', 'list', 'grid', 'appleidplus')
 
 # Setup's -Modules auto: what an update keeps on. Nobody loses a part they had:
 # an install from before modules (no modules.json) keeps everything; one with
 # modules.json keeps exactly what it lists; only a new install starts with AirDrop.
 function Get-AutoModules([string]$Dir) {
+  # Apple ID Plus is new and opt-in: old installs keep everything they had,
+  # but do not gain it automatically.
+  $legacy = @($NekoModules | Where-Object { $_ -ne 'appleidplus' }) -join ','
   $current = Join-Path $Dir 'modules.json'
   if (Test-Path -LiteralPath $current) {
     try {
       $list = @((Get-Content -LiteralPath $current -Raw | ConvertFrom-Json).modules | Where-Object { $_ })
       return [pscustomobject]@{ Spec = ($list -join ','); Why = 'kept from the current install' }
-    } catch { return [pscustomobject]@{ Spec = '*'; Why = 'modules.json unreadable, all kept on' } }
+    } catch { return [pscustomobject]@{ Spec = $legacy; Why = 'modules.json unreadable, existing parts kept on' } }
   }
   if (Test-Path -LiteralPath (Join-Path $Dir 'nekodrop.exe')) {
-    return [pscustomobject]@{ Spec = '*'; Why = 'earlier install from before modules, all kept on' }
+    return [pscustomobject]@{ Spec = $legacy; Why = 'earlier install from before modules, existing parts kept on' }
   }
   return [pscustomobject]@{ Spec = ''; Why = 'new install, AirDrop only (more in the plugin store)' }
 }
@@ -636,7 +651,7 @@ if ($SelfTest) {
   function Ascii([string]$s) { return ("$s" -cmatch '^[\x09\x0A\x0D\x20-\x7E]*$') }
 
   # Exact supported IDs with a 4-hex boundary.
-  if ($SupportedCardPattern -ne '^(?:PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\VID_2357&PID_0150)(?=&|\\|$)') {
+  if ($SupportedCardPattern -ne '^(?:PCI\\(?:VEN_8086&DEV_(43F0|A0F0|02F0|06F0|34F0|3DF0|4DF0|2723|2725|7A70|7AF0|51F0|51F1|54F0|7F70|7740|A840|7E40|E440)|VEN_8086&DEV_272B|VEN_10EC&DEV_(C852|C822|B852|B85B|8922|892B)|VEN_14C3&DEV_(7902|7920|7961|0608|7922|0616|7925|0717|7927|6639|0738)|VEN_0B48&DEV_7922)|USB\\(?:VID_2357&PID_0150|VID_0BDA&PID_C820))(?=&|\\|$)') {
     $fail += "supported-card pattern changed: $SupportedCardPattern"
   }
   foreach ($mtkDev in '7902', '7920', '7961', '0608', '7922', '0616') {
@@ -703,6 +718,22 @@ if ($SelfTest) {
   if (Test-KnownWifiId 'USB\VID_0BDA&PID_8812') { $fail += 'an unsupported USB adapter listed as known Wi-Fi' }
   $usbDev = Dev 'USB\VID_2357&PID_0150\00E04C000001' 'TP-Link RTL8832CU Wireless LAN 802.11ac USB NIC'
   if (-not (Test-SupportedWifiCard $usbDev)) { $fail += '2357:0150 USB not accepted as a supported card' }
+  # The Realtek RTL8821CU USB adapter (0BDA:C820, MI_02 WLAN function): accepted in
+  # all forms, with a 4-hex boundary.
+  foreach ($ok8821 in 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002', 'USB\VID_0BDA&PID_C820\123456', 'USB\VID_0BDA&PID_C820', 'usb\vid_0bda&pid_c820&mi_02') {
+    if ($ok8821 -notmatch $SupportedCardPattern) { $fail += "$ok8821 not accepted" }
+    $rc8821 = Classify-WifiCard $ok8821
+    if ($rc8821.Kind -ne 'supported-rtl-usb' -or $rc8821.Chip -ne 'Realtek RTL8821CU (USB, experimental)') { $fail += "$ok8821 classified as $($rc8821.Kind) / $($rc8821.Chip)" }
+  }
+  if ((Classify-WifiCard 'USB\VID_0BDA&PID_C8200\1').Kind -eq 'supported-rtl-usb') { $fail += '5-digit PID C8200 matched as RTL8821CU' }
+  if ((Classify-WifiCard 'USB\VID_0BDA&PID_C821\1').Kind -eq 'supported-rtl-usb') { $fail += 'PID C821 matched as RTL8821CU' }
+  if (-not (Test-KnownWifiId 'USB\VID_0BDA&PID_C820&MI_02')) { $fail += '0BDA:C820 not found as Wi-Fi by its ID' }
+  $usb8821Dev = Dev 'USB\VID_0BDA&PID_C820&MI_02\7&1D92DF5B&0&0002' 'Realtek RTL8821CU Wireless LAN 802.11ac USB NIC'
+  if (-not (Test-SupportedWifiCard $usb8821Dev)) { $fail += '0BDA:C820 USB not accepted as a supported card' }
+  # MI_00 is the RTL8821CU Bluetooth function, not its WLAN function.
+  $usb8821Bt = Dev 'USB\VID_0BDA&PID_C820&MI_00\7&1D92DF5B&0&0000' 'Realtek Bluetooth Adapter' 'Bluetooth'
+  if ((Classify-WifiCard $usb8821Bt.InstanceId $usb8821Bt.FriendlyName).Kind -like 'supported*') { $fail += '0BDA:C820 Bluetooth MI_00 classified as Wi-Fi' }
+  if (Test-SupportedWifiCard $usb8821Bt) { $fail += '0BDA:C820 Bluetooth MI_00 accepted as a Wi-Fi card' }
   foreach ($no in 'PCI\VEN_8086&DEV_43F01&SUBSYS_00748086', 'PCI\VEN_8086&DEV_272B1&SUBSYS_00F48086', 'PCI\VEN_10EC&DEV_C8520&SUBSYS_C85210EC', 'PCI\VEN_10EC&DEV_B8520&SUBSYS_B85217AA', 'PCI\VEN_10EC&DEV_89220&SUBSYS_892210EC', 'PCI\VEN_10EC&DEV_8852&SUBSYS_885217AA', 'PCI\VEN_10EC&DEV_8168&SUBSYS_86771043', 'PCI\VEN_8086&DEV_15F3&SUBSYS_00008086') {
     if ($no -match $SupportedCardPattern) { $fail += "$no accepted as supported" }
   }
@@ -937,13 +968,14 @@ if ($SelfTest) {
   New-Item -ItemType Directory -Force $autoDir | Out-Null
   try {
     if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'radar') { $fail += 'auto: new install is not AirDrop only' }
+    $legacy = @($NekoModules | Where-Object { $_ -ne 'appleidplus' }) -join ','
     Set-Content -LiteralPath (Join-Path $autoDir 'nekodrop.exe') 'x'
     $mods = Resolve-NekoModules (Get-AutoModules $autoDir).Spec
-    if ($mods.Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: an install from before modules lost parts' }
+    if (($mods.Chosen -join ',') -ne $legacy) { $fail += 'auto: an install from before modules lost parts' }
     [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{"modules":["quickshare","clash","list"]}')
     if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne 'quickshare,clash,list') { $fail += 'auto: modules.json not kept' }
     [IO.File]::WriteAllText((Join-Path $autoDir 'modules.json'), '{not json')
-    if ((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen.Count -ne $NekoModules.Count) { $fail += 'auto: unreadable modules.json lost parts' }
+    if (((Resolve-NekoModules (Get-AutoModules $autoDir).Spec).Chosen -join ',') -ne $legacy) { $fail += 'auto: unreadable modules.json lost parts' }
   } finally { Remove-Item -LiteralPath $autoDir -Recurse -Force -ErrorAction SilentlyContinue }
   $imageDir = Join-Path ([IO.Path]::GetTempPath()) ("nekodrop-image-test-" + [Guid]::NewGuid().ToString('N'))
   $lock = $null
@@ -1198,6 +1230,11 @@ Step "copy to $Target" {
     ForEach-Object {
       if (Move-NekoImageIfLocked $_.FullName) { "    $($_.Name) was in use; moved the old file aside" }
     }
+  # An upgrade can also remove the optional MCP bridge.
+  $bridge = Join-Path $Target 'nekodrop-mcp.exe'
+  if ($hasUnified -and !(Test-Path -LiteralPath (Join-Path $Source 'nekodrop-mcp.exe')) -and (Test-Path -LiteralPath $bridge -PathType Leaf)) {
+    Remove-Item -LiteralPath $bridge -Force
+  }
   # A file can stay locked a moment after its process exits (or a process may
   # have been started again meanwhile): retry, and say who holds it.
   for ($try = 1; ; $try++) {
@@ -1282,10 +1319,10 @@ $winusbInf = Join-Path $driver 'nekodrop_winusb.inf'
 $hasWinusb = Test-Path -LiteralPath $winusbInf
 # A PC whose only supported card is the USB adapter cannot run without it.
 if (-not $hasWinusb) {
-  $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_2357&PID_0150(?=&|\\|$)' }).Count
+  $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_(?:2357&PID_0150|0BDA&PID_C820)(?=&|\\|$)' }).Count
   $pciPresent = [bool]@($pnpAll | Where-Object { (Test-SupportedWifiCard $_) -and "$($_.InstanceId)" -match '^PCI\\' }).Count
   if ($usbPresent -and -not $pciPresent) {
-    throw 'The TP-Link RTL8832CU USB adapter needs the WinUSB driver package (driver\nekodrop_winusb.inf), which this installer does not carry. Rebuild the installer with scripts\build-installer.ps1.'
+    throw 'The USB Wi-Fi adapter (TP-Link RTL8832CU or Realtek RTL8821CU) needs the WinUSB driver package (driver\nekodrop_winusb.inf), which this installer does not carry. Rebuild the installer with scripts\build-installer.ps1.'
   }
 }
 # signtool.exe with its output captured. Under $ErrorActionPreference = 'Stop',
@@ -1392,7 +1429,7 @@ Step 'add the driver packages to the store (binds nothing)' {
   # USB card is taken (Card.Bind forces the signed INF), so skipping it here loses
   # nothing.
   if ($hasWinusb) {
-    $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_2357&PID_0150(?=&|\\|$)' }).Count
+    $usbPresent = [bool]@($pnpAll | Where-Object { "$($_.InstanceId)" -match '^USB\\VID_(?:2357&PID_0150|0BDA&PID_C820)(?=&|\\|$)' }).Count
     if ($usbPresent) {
       & $pnputil /add-driver $winusbInf | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "pnputil could not add the WinUSB driver ($LASTEXITCODE)" }

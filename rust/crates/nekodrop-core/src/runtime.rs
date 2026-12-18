@@ -2,6 +2,7 @@
 //! One per-user runtime per daemon. RPC framing and process I/O stay outside.
 use crate::{
     history::{TransferHistory, TransferRecord},
+    modules::{EnabledModules, load_enabled_modules},
     persistence::{AppPaths, SettingsRepository},
     plugin_host::{sanitize_service_state, PluginHost},
     protocols::{ProtocolHost, ProtocolSpec},
@@ -22,6 +23,7 @@ use tokio::{
 };
 
 struct Hosts {
+    modules: EnabledModules,
     changing: Vec<String>,
     protocols: ProtocolHost,
     gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
@@ -132,6 +134,7 @@ impl CoreRuntime {
     pub fn new(paths: AppPaths, specs: Vec<ProtocolSpec>) -> Self {
         let settings = SettingsRepository(paths.settings.clone());
         let mut hosts = Hosts {
+            modules: load_enabled_modules(&paths.plugins.with_file_name("modules.json")),
             changing: Vec::new(),
             protocols: ProtocolHost::new(specs),
             gates: HashMap::new(),
@@ -140,7 +143,8 @@ impl CoreRuntime {
             service_state: None,
         };
         // Keep diagnostics available on corrupt settings, without starting engines on defaults.
-        if let Ok(initial) = settings.load() {
+        if let Ok(mut initial) = settings.load() {
+            hosts.modules.apply_to_settings(&mut initial);
             hosts.apply(initial);
         }
         Self {
@@ -221,16 +225,26 @@ impl CoreRuntime {
         })
     }
 
+    pub fn protocol_evidence(&self, names: &[&str], settings: &Settings) -> Value {
+        self.hosts.lock().unwrap().protocols.evidence(names, settings)
+    }
+
+    pub fn module_enabled(&self, id: &str) -> bool {
+        self.hosts.lock().unwrap().modules.has(id)
+    }
+
     pub fn settings(&self) -> io::Result<Settings> {
         let mut hosts = self.hosts.lock().unwrap();
-        let settings = self.settings.load()?;
+        let mut settings = self.settings.load()?;
+        hosts.modules.apply_to_settings(&mut settings);
         hosts.apply(settings.clone());
         Ok(settings)
     }
 
     pub fn update_settings(&self, patch: &Value) -> io::Result<()> {
         let mut hosts = self.hosts.lock().unwrap();
-        let saved = self.settings.update_and_load(patch)?;
+        let mut saved = self.settings.update_and_load(patch)?;
+        hosts.modules.apply_to_settings(&mut saved);
         hosts.apply(saved);
         let _ = self
             .events
@@ -289,6 +303,8 @@ impl CoreRuntime {
             if name == "xiaomi" && params["qrPreview"] == true {
                 settings.xiaomi_share_on = true;
             }
+            // The QR dialog may override the switch, never an absent module.
+            hosts.modules.apply_to_settings(&mut settings);
             if !launch.enabled(&settings) {
                 return Err("protocol disabled".into());
             }
@@ -302,6 +318,7 @@ impl CoreRuntime {
                     .settings
                     .update_and_load(&json!({"ServiceId":settings.service_id}))
                     .map_err(|e| e.to_string())?;
+                hosts.modules.apply_to_settings(&mut settings);
                 let _ = self
                     .events
                     .send(json!({"event":"settings.changed","data":{}}));
@@ -317,6 +334,15 @@ impl CoreRuntime {
             return Ok(json!({"requested":true}));
         }
         let engine = hosts.protocols.get(name).ok_or("protocol is not active")?;
+        if method == "protocol.buffers" && nekodrop_transfer::tuning::PROTOCOLS.contains(&name) {
+            let mut cmd=json!({"do":"buffers","request":params["request"]});
+            if let Some(values)=params.get("values"){
+                if !nekodrop_transfer::tuning::valid(name,values){return Err("invalid buffer values".into());}
+                cmd["values"]=values.clone();
+            }
+            engine.submit(&cmd)?;
+            return Ok(json!({"queued":true}));
+        }
         if method == "quickshare.proxy" && name == "quickshare" {
             let port = params["port"]
                 .as_u64()
@@ -428,6 +454,7 @@ impl CoreRuntime {
         if let Some(folder) = params["folder"].as_str() {
             settings.save_folder = folder.into();
         }
+        hosts.modules.apply_to_settings(&mut settings);
         hosts.apply(settings);
         let _ = self
             .events
@@ -487,6 +514,16 @@ impl CoreRuntime {
     pub fn reload_plugins(&self) -> Value {
         let next = PluginHost::load(&self.paths.plugins);
         let mut hosts = self.hosts.lock().unwrap();
+        let modules = load_enabled_modules(&self.paths.plugins.with_file_name("modules.json"));
+        if hosts.modules != modules {
+            hosts.modules = modules;
+            // Stop removed workers before notifying either frontend. Reapply
+            // the current snapshot, not raw preferences that could start others.
+            if let Some(mut current) = hosts.applied.clone() {
+                hosts.modules.apply_to_settings(&mut current);
+                hosts.apply(current);
+            }
+        }
         let active: Vec<_> = hosts
             .plugins
             .engines
@@ -602,6 +639,52 @@ mod tests {
             untrusted_names: false,
             resident: false,
         }
+    }
+
+
+    #[tokio::test]
+    async fn managed_modules_gate_start_reload_and_qr_preview() {
+        use crate::modules::save_enabled_modules;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(tmp.path(), tmp.path());
+        let module_file = tmp.path().join("modules.json");
+        save_enabled_modules(&module_file, &["grid"]).unwrap();
+        let flags = json!({
+            "LocalSendOn":true, "QuickShareOn":true, "HuaweiShareOn":true, "XiaomiShareOn":true,
+            "MtaOn":true, "RelayOn":true, "FinderLook":true, "DragFloatWindow":true,
+            "AppleIdPlusOn":true, "Accent":"teal", "DeviceView":"list", "Discoverable":true,
+        });
+        fs::write(&paths.settings, flags.to_string()).unwrap();
+        let probe = Arc::new(Probe::default());
+        let rt = CoreRuntime::new(paths, vec![spec(probe)]);
+        assert_eq!(rt.status()["protocols"], json!([]), "uninstalled LocalSend started");
+        let check = || {
+            let s = rt.settings().unwrap();
+            assert!(s.discoverable);
+            assert!(!s.local_send_on && !s.quick_share_on && !s.huawei_share_on && !s.xiaomi_share_on);
+            assert!(!s.mta_on && !s.relay_on && !s.finder_look && !s.drag_float_window);
+            assert!(!s.apple_id_plus_on && s.accent.is_empty());
+            assert_eq!(s.device_view, "grid");
+        };
+        check();
+        rt.update_settings(&flags).unwrap();
+        check();
+        for name in ["localsend", "quickshare", "huaweishare", "mta", "xiaomi", "xiaomi-lyra"] {
+            let args = json!({"protocol": name, "qrPreview": true});
+            assert_eq!(rt.protocol("protocol.start", &args).unwrap_err(), "protocol disabled", "{name}");
+        }
+        save_enabled_modules(&module_file, &["localsend", "list", "xiaomi"]).unwrap();
+        rt.reload_plugins();
+        rt.update_settings(&json!({"LocalSendOn":true})).unwrap();
+        assert_eq!(rt.status()["protocols"], json!(["probe"]));
+        assert_eq!(rt.settings().unwrap().device_view, "list");
+        assert_eq!(rt.protocol("protocol.start", &json!({"protocol":"xiaomi","qrPreview":true})).unwrap_err(),
+            "protocol executable unavailable");
+        save_enabled_modules(&module_file, &["grid"]).unwrap();
+        rt.reload_plugins();
+        assert_eq!(rt.status()["protocols"], json!([]));
+        check();
+        rt.shutdown().await;
     }
 
     #[cfg(windows)]

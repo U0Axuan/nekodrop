@@ -1230,35 +1230,37 @@ mod win {
                 if want_gatt && handles_c.lock().unwrap().rfcomm.is_some() {
                     if let Some(ep) = endpoint_id {
                         let medium = build_medium_advertisement(&ep, &name, bt_addr);
-                        let mut h = handles_c.lock().unwrap();
-                        h.published_version = Some(version);
-                        if h.medium_adv.is_none() {
-                            h.medium_adv = Some(medium.clone());
-                        }
-                        if ext_supported {
-                            let ext_active = h
-                                .ext_adv_pub
-                                .as_ref()
-                                .and_then(|p| p.Status().ok())
-                                .is_some_and(|s| {
-                                    s == BluetoothLEAdvertisementPublisherStatus::Started
-                                        || s == BluetoothLEAdvertisementPublisherStatus::Waiting
-                                });
-                            if !ext_active {
-                                if let Some(p) = h.ext_adv_pub.take() {
-                                    let _ = p.Stop();
-                                }
-                                h.ext_adv_pub = start_service_data_publisher(
-                                    0xFEF3,
-                                    &medium,
-                                    true,
-                                    "extended",
-                                    log_c.clone(),
-                                );
+                        let needs_gatt = {
+                            let mut h = handles_c.lock().unwrap();
+                            h.published_version = Some(version);
+                            if h.medium_adv.is_none() {
+                                h.medium_adv = Some(medium.clone());
                             }
-                        }
-                        if h.gatt.is_none() {
-                            drop(h);
+                            if ext_supported {
+                                let ext_active = h
+                                    .ext_adv_pub
+                                    .as_ref()
+                                    .and_then(|p| p.Status().ok())
+                                    .is_some_and(|s| {
+                                        s == BluetoothLEAdvertisementPublisherStatus::Started
+                                            || s == BluetoothLEAdvertisementPublisherStatus::Waiting
+                                    });
+                                if !ext_active {
+                                    if let Some(p) = h.ext_adv_pub.take() {
+                                        let _ = p.Stop();
+                                    }
+                                    h.ext_adv_pub = start_service_data_publisher(
+                                        0xFEF3,
+                                        &medium,
+                                        true,
+                                        "extended",
+                                        log_c.clone(),
+                                    );
+                                }
+                            }
+                            h.gatt.is_none()
+                        };
+                        if needs_gatt {
                             if let Ok(res) =
                                 GattServiceProvider::CreateAsync(COPRESENCE_UUID).and_then(|o| o.get())
                             {

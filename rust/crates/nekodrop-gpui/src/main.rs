@@ -18,6 +18,8 @@ mod module_fields;
 mod pages;
 mod navigation;
 mod placement;
+#[cfg(windows)]
+mod touch;
 mod quick;
 mod radar;
 mod receive;
@@ -80,12 +82,8 @@ fn icon(x: f32, y: f32, t: &'static str, sz: f32, c: u32) -> Div {
         .font_family(icon_face())
         .child(label(t, sz, c).line_height(px(sz)))
 }
-fn modern_faces()->bool {
-    static MODERN:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
-    *MODERN.get_or_init(||nekodrop_win_shell::chrome::windows_build_number()>=22000)
-}
-fn ui_face()->&'static str{if modern_faces(){"Segoe UI Variable Text"}else{"Segoe UI"}}
-fn icon_face()->&'static str{if modern_faces(){"Segoe Fluent Icons"}else{"Segoe MDL2 Assets"}}
+mod fonts;
+use fonts::{icon_face, ui_face};
 fn numeric(d:Div)->Div {
     static FEATURES: std::sync::OnceLock<FontFeatures> = std::sync::OnceLock::new();
     let mut face=font(ui_face());
@@ -753,7 +751,7 @@ fn main() {
             ui.state.error = e
         }
         if !background || cx.windows().is_empty() {
-            ui.open(ui.page, cx);
+            if ui.demo && args.iter().any(|a|a=="--mcp-page"){if args.iter().any(|a|a=="--mcp-active"){ui.state.mcp.enabled=true;ui.state.mcp.write=true;}ui.open_tab(Settings,Some(8),cx)}else{ui.open(ui.page, cx);}
             cx.activate(true);
         }
     });
@@ -770,6 +768,7 @@ mod commands;
 mod finder;
 mod input;
 mod live;
+mod mcp;
 mod motion;
 mod nearby;
 mod preferences;

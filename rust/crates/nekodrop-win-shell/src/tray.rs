@@ -482,7 +482,7 @@ pub fn tray_receive_status(snapshot: &ShellUiSnapshot) -> (TrayReceiveState, Str
     }
     let idle_label = match snapshot.air_state.as_str() {
         "off" => String::new(),
-        "ready" => snapshot.strings.status_ready.clone(),
+        "on" | "ready" => snapshot.strings.status_ready.clone(),
         "starting" => snapshot.strings.status_starting.clone(),
         "standby" => snapshot.strings.status_standby.clone(),
         "error" => snapshot.strings.status_error.clone(),
@@ -679,6 +679,22 @@ pub enum TrayClick {
 #[cfg(test)]
 mod transfer_icon_tests {
     use super::*;
+
+    #[test]
+    fn tray_hover_reports_running_radio_as_ready() {
+        let mut snapshot = ShellUiSnapshot::default();
+        let (_, stopped) = tray_receive_status(&snapshot);
+        assert_eq!(stopped, snapshot.strings.status_no_service);
+
+        for state in ["on", "ready"] {
+            snapshot.air_state = state.into();
+            let (badge, label) = tray_receive_status(&snapshot);
+            assert_eq!(badge, TrayReceiveState::Idle);
+            assert_eq!(label, snapshot.strings.status_ready);
+            assert_ne!(label, stopped);
+        }
+    }
+
     #[test]
     fn native_transfer_glyphs() {
         use TrayReceiveState::*;

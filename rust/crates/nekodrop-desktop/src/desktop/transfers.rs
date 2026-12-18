@@ -851,8 +851,10 @@ impl Transfers {
                             }
                         }
                     }
-                    if settings.auto_copy_received_text && !url.is_empty() {
-                        let _ = clipboard::set_clipboard_text(url);
+                    if settings.auto_copy_received_text {
+                        if let Some(text) = notifications::copy_text(&paths, url, trusted) {
+                            let _ = clipboard::set_clipboard_text(&text);
+                        }
                     }
                     let forward = if trusted_dir {
                         paths
@@ -1200,6 +1202,10 @@ impl Transfers {
                     .map_err(err)?;
             }
             "xiaomi_pairing_info" => {
+                if !core.module_enabled(nekodrop_core::modules::Modules::XIAOMI) {
+                    self.pairing = Default::default();
+                    return Err("小米互传模块未安装".into());
+                }
                 if self.pairing.pairing().is_none() {
                     core.protocol(
                         "protocol.start",

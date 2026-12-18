@@ -37,6 +37,7 @@ impl Modules {
     pub const VIEW_RADAR: &'static str = "radar";
     pub const VIEW_LIST: &'static str = "list";
     pub const VIEW_GRID: &'static str = "grid";
+    pub const APPLE_ID_PLUS: &'static str = "appleidplus";
 
     /// Device views in the UI switch's order.
     pub const VIEWS: &'static [&'static str] =
@@ -57,13 +58,14 @@ impl Modules {
         Self::VIEW_RADAR,
         Self::VIEW_LIST,
         Self::VIEW_GRID,
+        Self::APPLE_ID_PLUS,
     ];
 }
 
 /// Loaded enabled-module state from `{app}\modules.json`.
 ///
 /// When `modules.json` is missing or unreadable (dev builds / legacy installs),
-/// `managed` is `false` and every built-in module counts as enabled.
+/// `managed` is `false` and legacy modules remain enabled; Apple ID Plus requires explicit installation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnabledModules {
     installed: Option<HashSet<String>>,
@@ -78,7 +80,7 @@ impl Default for EnabledModules {
 }
 
 impl EnabledModules {
-    /// Unmanaged state (no `modules.json`): every built-in module is considered enabled.
+    /// Unmanaged state (no `modules.json`): keep legacy modules, not opt-in account helpers.
     pub fn unmanaged() -> Self {
         Self {
             installed: None,
@@ -101,10 +103,10 @@ impl EnabledModules {
         self.clash_auto = on;
     }
 
-    /// True when `module` is listed in `modules.json` (or the install is unmanaged).
+    /// True when `module` is listed in `modules.json` (or is a legacy module on an unmanaged install).
     pub fn listed(&self, module: &str) -> bool {
         match &self.installed {
-            None => true,
+            None => !module.eq_ignore_ascii_case(Modules::APPLE_ID_PLUS),
             Some(set) => set.contains(&module.to_ascii_lowercase()),
         }
     }
@@ -176,6 +178,9 @@ impl EnabledModules {
         }
         if !self.has(Modules::THEMES) {
             settings.accent.clear();
+        }
+        if !self.has(Modules::APPLE_ID_PLUS) {
+            settings.apple_id_plus_on = false;
         }
         settings.device_view = self.resolve_view(Some(&settings.device_view)).to_string();
     }
@@ -438,7 +443,7 @@ fn manifest_fits_running(manifest: &PluginManifest, running: &NumericVersion) ->
 }
 
 /// Loads `{app}\modules.json`. Missing or unreadable files return an unmanaged
-/// [`EnabledModules`] where every built-in module counts as enabled.
+/// [`EnabledModules`] that preserves legacy modules only.
 pub fn load_enabled_modules(path: &Path) -> EnabledModules {
     let Ok(text) = fs::read_to_string(path) else {
         return EnabledModules::unmanaged();
@@ -751,14 +756,14 @@ mod tests {
 
     #[test]
     fn modules_constants_and_unmanaged_default() {
-        assert_eq!(Modules::ALL.len(), 13);
+        assert_eq!(Modules::ALL.len(), 14);
         assert_eq!(Modules::VIEWS, &["radar", "list", "grid"]);
 
         let dir = test_dir("missing-file");
         let state = load_enabled_modules(&dir.join("modules.json"));
         assert!(!state.is_managed());
         for m in Modules::ALL {
-            assert!(state.has(m), "unmanaged install should enable {m}");
+            assert_eq!(state.has(m), *m != Modules::APPLE_ID_PLUS, "{m}");
         }
         assert_eq!(state.resolve_view(Some("grid")), "grid");
     }
@@ -794,18 +799,42 @@ mod tests {
             quick_share_on: true,
             huawei_share_on: true,
             finder_look: true,
+            apple_id_plus_on: true,
             ..Settings::default()
         };
         loaded.apply_to_settings(&mut settings);
         assert!(settings.quick_share_on);
         assert!(!settings.huawei_share_on);
         assert!(!settings.finder_look);
+        assert!(!settings.apple_id_plus_on);
 
-        // Corrupt JSON falls back to unmanaged (everything enabled).
+        // Legacy modules survive a corrupt file; optional account helpers must not.
         fs::write(&path, "{ not valid json").unwrap();
         let broken = load_enabled_modules(&path);
         assert!(!broken.is_managed());
         assert!(broken.has(Modules::HUAWEI));
+        assert!(!broken.has("AppleIdPlus"));
+    }
+
+    #[test]
+    fn plus_requires_a_valid_install_and_independent_consent() {
+        let dir = test_dir("plus-opt-in");
+        let path = dir.join("modules.json");
+        let mut settings = Settings { apple_id_on: true, ..Settings::default() };
+        save_enabled_modules(&path, &["radar", Modules::APPLE_ID_PLUS]).unwrap();
+        let installed = load_enabled_modules(&path);
+        installed.apply_to_settings(&mut settings);
+        assert!(!settings.apple_id_plus_on);
+        settings.apple_id_plus_on = true;
+        installed.apply_to_settings(&mut settings);
+        assert!(settings.apple_id_plus_on);
+        save_enabled_modules(&path, &["radar"]).unwrap();
+        load_enabled_modules(&path).apply_to_settings(&mut settings);
+        assert!(settings.apple_id_on && !settings.apple_id_plus_on);
+        settings.apple_id_plus_on = true;
+        fs::remove_file(&path).unwrap();
+        load_enabled_modules(&path).apply_to_settings(&mut settings);
+        assert!(settings.apple_id_on && !settings.apple_id_plus_on);
     }
 
     // ---- ModuleDialog & ModuleDialogGate tests (matching PluginSelfTest.cs) ----

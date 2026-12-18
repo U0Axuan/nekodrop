@@ -217,13 +217,15 @@ int main(int argc, char **argv) {
     } else {
       std::printf("ok   mld_tx_agg is BE211 WH and BE200 only\n");
     }
-    if (!be200_card.mld_agg_keep_session || be211_card.mld_agg_keep_session || late_card.mld_agg_keep_session ||
+    /* BE211 joins BE200: after our own DELBA the peer never answers a new
+     * ADDBA on this radio either (cards.h, 2026-12-14). */
+    if (!be200_card.mld_agg_keep_session || !be211_card.mld_agg_keep_session || late_card.mld_agg_keep_session ||
         late_7740_card.mld_agg_keep_session || e440_gf_card.mld_agg_keep_session || ax203_card.mld_agg_keep_session ||
         qu_card.mld_agg_keep_session || so_card.mld_agg_keep_session) {
-      std::printf("FAIL mld_agg_keep_session is BE200 only\n");
+      std::printf("FAIL mld_agg_keep_session is BE200 and BE211 only\n");
       failures++;
     } else {
-      std::printf("ok   mld_agg_keep_session is BE200 only\n");
+      std::printf("ok   mld_agg_keep_session is BE200 and BE211 only\n");
     }
 
     using iwx_listener::State;
@@ -498,6 +500,43 @@ int main(int argc, char **argv) {
       const uint64_t back = t;
       for (; t - back < sta_yield::kVisitUS - 100000; t += 100000) early |= y.tick(t, n += 5, true) == Action::Pause;
       CHECK(!early, "the visit lasts its full time");
+    }
+    {
+      /* Whether the access point is in use, from the station's own byte counts
+       * (sta_yield.h): the BE211 gives it a share of the air only while it is.
+       * Bytes, not frames: an idle network still carries mDNS, ARP and other
+       * neighbours' broadcast at a few frames a second, and a frame test never
+       * goes quiet. 64 KB in a second is a page, not chatter. */
+      sta_yield::ApWatch w;
+      uint64_t t = 1000000, n = 0;
+      bool busy = true;
+      for (int i = 0; i < 30; i++, t += 100000) busy = w.tick(t, n); /* an idle PC: nothing in or out */
+      CHECK(!busy, "a quiet access point leaves AWDL its long bursts");
+      for (int i = 0; i < 30; i++, t += 100000) busy = w.tick(t, n += 2000);
+      CHECK(!busy, "20 KB/s of neighbour chatter does not take the air from AWDL");
+      for (int i = 0; i < 10; i++, t += 100000) busy = w.tick(t, n += 40000); /* a page loading */
+      CHECK(busy, "traffic on the access point takes its share of the air in 200 ms windows");
+      for (int i = 0; i < 55; i++, t += 100000) busy = w.tick(t, n); /* page done, 5.5 s of quiet */
+      CHECK(busy, "the access point keeps its share between the bursts of one page");
+      /* The window is a second long, so the burst still counts for a second
+       * after it ends: the hold runs out kApHoldUS plus kApWindowUS later. */
+      for (int i = 0; i < 45; i++, t += 100000) busy = w.tick(t, n); /* 10 s of quiet */
+      CHECK(!busy, "a quiet access point gets the long bursts back");
+      CHECK(w.tick(t, n += 70000), "a page takes the air back at once");
+    }
+    {
+      /* What Windows asks for, with the bar a click needs (sta_yield.h): a
+       * click is a DNS query, a SYN and a TLS hello, about a kilobyte inside
+       * one round trip; the idle station link measured ~150 B/s each way. */
+      sta_yield::ApWatch c(sta_yield::kClickBytes, sta_yield::kClickWindowUS, sta_yield::kClickHoldUS);
+      uint64_t t = 1000000, n = 0;
+      bool busy = true;
+      for (int i = 0; i < 50; i++, t += 100000) busy = c.tick(t, n += 15); /* 150 B/s of chatter */
+      CHECK(!busy, "idle telemetry does not bring the station back");
+      for (int i = 0; i < 3; i++, t += 100000) busy = c.tick(t, n += 300); /* DNS, SYN, hello */
+      CHECK(busy, "one page request brings the station back at once");
+      for (int i = 0; i < 30; i++, t += 100000) busy = c.tick(t, n); /* 3 s later */
+      CHECK(!busy, "the click is served and AWDL gets its bursts back");
     }
     {
       awdl::AddbaRequest r{};

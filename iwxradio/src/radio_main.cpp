@@ -514,6 +514,12 @@ int main(int argc, char **argv) {
         if (sta_cfg.load(opt.sta_config, err)) {
           if constexpr (std::is_same_v<Dev, IwxDevice>) {
             if (!sta_cfg.block_ack.has_value()) sta_cfg.block_ack = dev.uses_mld_listener();
+            /* BE211/Sc/WH (Bz): the station's own TX Block Ack with the AP is
+             * off (IwxDevice::sta_tx_agg_capable): opening it asserts the
+             * firmware. Say so in the log, so a report shows why uploads to the
+             * access point do not aggregate on this card. */
+            if (dev.vht_single_stream())
+              log_line("station: TX Block Ack with the access point: off on this Bz card (it asserts the firmware, SW_ERR_BZ)");
           }
           sta_dev.emplace(dev);
           sta = std::make_unique<WifiStation>(*sta_dev, log_line);
@@ -571,6 +577,11 @@ int main(int argc, char **argv) {
      * AWDL transfers (sta_yield.h). */
     uint64_t awdl_unicast_data = 0, yield_tick_us = 0;
     sta_yield::Controller yield;
+    /* Whether the access point itself is carrying traffic (sta_yield.h), which
+     * on the BE211 decides how much of the air AWDL may take. */
+    sta_yield::ApWatch ap_watch;
+    sta_yield::ApWatch click_watch(sta_yield::kClickBytes, sta_yield::kClickWindowUS, sta_yield::kClickHoldUS);
+    bool ap_busy_logged = false;
     bool yield_announced = false;
     bool yield_he_noted = false;
     int8_t awdl_dbm = -127;
@@ -606,7 +617,7 @@ int main(int argc, char **argv) {
       uint32_t dest_frames = 0, epoch = 0;
       awdl::BaTxBulk bulk;
       uint8_t token = 0x5a;
-      unsigned asks = 0, resume_failures = 0, stalls = 0;
+      unsigned asks = 0, resume_failures = 0, stalls = 0, wh_stalls = 0;
       uint16_t peer_window = awdl::kBaWindowMax;
       uint64_t ask_started_us = 0, last_ask_us = 0, rest_until_us = 0, last_peer_us = 0, last_agg_us = 0, retry_us = 0,
                agreed_us = 0;
@@ -684,17 +695,20 @@ int main(int argc, char **argv) {
      * transfers) are measured on AX203 only; BE200 keeps its old behavior. */
     bool ax203 = false;
     bool late_card = false;
+    bool ma = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) {
       ax203 = dev.ax203_card();
       late_card = dev.late_listener();
+      ma = dev.ma_card();
     }
-    const bool yield_capable = ax203 || late_card;
-    bool ma = false;
+    /* Ma shares the MLD PM yield of the FM/Sc radios: its station must not walk
+     * off the AWDL channel during a transfer (Concurrent mode drops to KB/s). */
+    const bool pm_yield = late_card || ma;
+    const bool yield_capable = ax203 || pm_yield;
     /* Sc/WH (BE211) asserts on a VHT80 2SS data frame; its ladder stays 1SS.
      * Everything else keeps two streams. */
     bool vht_1ss = false;
     if constexpr (std::is_same_v<Dev, IwxDevice>) vht_1ss = dev.vht_single_stream();
-    if constexpr (std::is_same_v<Dev, IwxDevice>) ma = dev.ma_card();
     /* Ma keeps Block Ack: declined, the iPhone sent no data frame at all
      * (hardware, 7E40, 2026-12-01). */
     bool decline_ba = opt.no_block_ack || (bz_card && !ma && !opt.bz_block_ack);
@@ -1216,7 +1230,7 @@ int main(int argc, char **argv) {
           continue;
         }
         if (inflight >= kTxWindow) break;
-        if (late_card && yield.visiting(now) && f.data) continue;
+        if (pm_yield && yield.visiting(now) && f.data) continue;
         if (gate_closed && f.data && f.frame.size() >= 10 &&
             std::memcmp(f.frame.data() + 4, agg.sched_peer, 6) == 0)
           continue;
@@ -1266,6 +1280,33 @@ int main(int argc, char **argv) {
     if (opt.sta_yield_hold) {
       yield.idle_us = 30000000;
       yield.max_pause_us = 120000000;
+    } else if (ma) {
+      /* Ma AX211 buffered macro-TDMA: 10 s uninterrupted AWDL bursts (well
+       * inside the 25 s AP keepalive) + 250 ms Wi-Fi drain windows so iPhone
+       * TCP cwnd does not collapse on every visit while Wi-Fi stays alive. */
+      yield.max_pause_us = 10000000;
+      yield.visit_us = 250000;
+      yield.min_back_us = 250000;
+      yield.idle_us = 2000000;
+    } else if (vht_1ss) {
+      /* BE211 hands the one radio to AWDL by itself, so the duty cycle decides
+       * whether the station still counts as online. These are the numbers for a
+       * transfer on its own (the AP is quiet): 4.5 s bursts, 90 % of the air to
+       * AWDL. The yield tick below gives the AP a third of the air in 200 ms
+       * windows as soon as its own traffic says somebody is using it -- 4.5 s
+       * alone left the AP 10 % and every DNS query timed out while a transfer
+       * ran (2026-12-14 20:50: "百度都打不开").
+       *
+       * 10 s was tried on 2026-12-15 10:24 and is worse, not better: the phone
+       * (same one that went 9 MB/s at 10:08 on 4.5 s) then churned its
+       * availability sequence 43 times in 3.5 minutes (4 times in 35 s on
+       * 4.5 s) and offered only 5/16 or 7/16 slots on our channel against
+       * 11/16, settling at 0.1-0.2 MB/s. Fewer visits made the peer renegotiate
+       * instead of letting go. Keep 4.5 s. */
+      yield.max_pause_us = 4500000;
+      yield.visit_us = 500000;
+      yield.min_back_us = 500000;
+      yield.idle_us = 1500000;
     } else if (late_card) {
       /* FM radio (BE200/BE201) buffered macro-TDMA: 4.5 s full-speed AWDL bursts
        * (with SKIP_OVER_DTIM + buffered Windows TX) + 0.5 s Wi-Fi drain windows
@@ -1276,9 +1317,16 @@ int main(int argc, char **argv) {
       yield.min_back_us = 500000;
       yield.idle_us = 1500000;
     }
+    /* BE211 in Concurrent mode has a short 1.5 s AWDL-idle yield, which ends
+     * in the middle of the 5 s Block Ack negotiation (2026-12-14 14:04:16:
+     * "back on channel 36 (AWDL idle)" after 6 asks, then 15 unanswered asks).
+     * Hold the pause while negotiating so the peer hears the ADDBA request. */
+    const uint64_t yield_idle_base = yield.idle_us, yield_max_base = yield.max_pause_us;
+    bool yield_ba_hold_logged = false;
     if (sta && yield_capable)
       log_line(!opt.sta_yield        ? "station pause for AWDL transfers: off"
                : opt.sta_yield_hold ? "station pause for AWDL transfers: on, held until AWDL is idle for 30 s"
+               : vht_1ss            ? "station pause for AWDL transfers: on, 4.5 s AWDL bursts, or a third of the air in 200 ms windows while the access point is in use (BE211 concurrent)"
                                     : "station pause for AWDL transfers: on");
     if (decline_ba)
       log_line("Block Ack: peers' receive sessions declined (status 37); they send unaggregated");
@@ -1398,7 +1446,7 @@ int main(int argc, char **argv) {
            * so a 2-frame /Discover or /Ask handshake triggers yield immediately
            * even under heavy Wi-Fi traffic, while incoming /Ask does not
            * prematurely burn the 4.5 s burst before the user clicks Accept. */
-          if (data && unicast) awdl_unicast_data += late_card ? 4 : 1;
+          if (data && unicast) awdl_unicast_data += pm_yield ? 4 : 1;
           if (opt.coex_plan) {
             const uint64_t t = now_us();
             if (data && unicast) {
@@ -1730,7 +1778,12 @@ int main(int argc, char **argv) {
             stop("peer idle during ADDBA negotiation");
           } else if (agg.asks >= awdl::kBaTxAskMax ||
                      (agg.ask_started_us && t - agg.ask_started_us >= awdl::kBaTxAskTimeoutUS)) {
-            agg.retry_us = t + awdl::kBaTxFailBackoffUS;
+            /* Concurrent mode on the BE211 shares the radio with a Wi-Fi
+             * station; a peer can disappear or be off-channel during the
+             * whole negotiation (2026-12-14: 20 asks, 0 answers while the
+             * station was being paused/resumed). A 60 s penalty leaves that
+             * transfer in the ~3 MB/s single-frame queue for a minute. */
+            agg.retry_us = t + (vht_1ss ? 10000000ull : awdl::kBaTxFailBackoffUS);
             char detail[128];
             std::snprintf(detail, sizeof(detail),
                           "no ADDBA answer after %u asks; falling back to single-frame queue", agg.asks);
@@ -1861,6 +1914,17 @@ int main(int argc, char **argv) {
               dev.agg_fallback_vht();
               agg.retry_us = t + 2000000;
               stop("HE80 TLC gave no Block Acks; falling back to VHT80");
+            } else if (vht_1ss) {
+              /* BE211 in Concurrent mode agrees to Block Ack but can still
+               * send every A-MPDU entry as a single MPDU (2026-12-14: 128
+               * frames, 0 Block Acks while the station shares the radio).
+               * The old 60 s / 300 s backoff kept the transfer slow for
+               * minutes. Retry a few times after a short pause; the fresh
+               * negotiation also reinstalls the firmware rate table. Only
+               * repeated failures fall back to the long backoff. */
+              if (++agg.wh_stalls <= 3) agg.retry_us = t + 2500000;
+              else agg.retry_us = awdl::ba_tx_retry_us(++agg.stalls, t);
+              stop(detail);
             } else {
               /* A second stall means this card's firmware is probably not
                * reporting Block Acks (seen on an AX210, #39). Back off for a
@@ -1890,13 +1954,50 @@ int main(int argc, char **argv) {
           if (yield.paused && !sta->yielded()) yield.resumed(t);
           const auto &sp = dev.sta_params();
           /* Not on a Wi-Fi 6 (HE) link for AX203 LINK_CONFIG pause (#96);
-           * FM-radio PM yield (late_card) does not touch LINK_CONFIG. */
-          if (sp.he && !late_card && !yield_he_noted) {
+           * PM yield (FM radios and Ma) does not touch LINK_CONFIG. */
+          if (sp.he && !pm_yield && !yield_he_noted) {
             yield_he_noted = true;
             log_line("station pause for AWDL transfers: skipped on this Wi-Fi 6 link (#96)");
           }
           const bool eligible = sta->state() == WifiStation::State::Running && sp.channel &&
-                                sp.channel != dev.channel() && (!sp.he || late_card);
+                                sp.channel != dev.channel() && (!sp.he || pm_yield);
+          const bool hold_for_ba = vht_1ss && agg.on && agg.step == Agg::Asking;
+          /* BE211: whoever uses the air decides how much of it AWDL gets. The
+           * station's own byte counts are the signal, in both directions --
+           * bytes from the AP (a page arriving) and bytes Windows handed us (a
+           * page being asked for). The moment either moves it gets a third of
+           * the air in 200 ms windows, and after kApHoldUS of quiet the
+           * transfer goes back to its 4.5 s bursts. */
+          bool ap_busy = false;
+          if (vht_1ss) {
+            const bool down = ap_watch.tick(t, sta->rx_bytes());
+            const bool up = click_watch.tick(t, sta->tx_offered_bytes());
+            ap_busy = down || up;
+            if (ap_busy != ap_busy_logged) {
+              ap_busy_logged = ap_busy;
+              log_line(ap_busy ? (down ? "station: the access point is in use; a third of the air in 200 ms windows"
+                                       : "station: Windows is sending; a third of the air in 200 ms windows")
+                               : "station: the access point is quiet; back to 4.5 s AWDL bursts");
+            }
+          }
+          /* A peer that just opened its Block Ack session is climbing its rate
+           * and A-MPDU depth; leave it a long window to do it in. */
+          const bool ba_grace = rx_ba_open_us != 0 && t - rx_ba_open_us < sta_yield::kBaGraceUS;
+          const uint64_t busy_pause = ba_grace ? sta_yield::kBaGraceUS : sta_yield::kApBusyPauseUS;
+          yield.idle_us = hold_for_ba ? 8000000ull : yield_idle_base;
+          yield.max_pause_us = hold_for_ba ? 15000000ull
+                             : ap_busy     ? busy_pause
+                                           : yield_max_base;
+          if (vht_1ss) {
+            yield.visit_us = ap_busy ? sta_yield::kApBusyVisitUS : 500000ull;
+            yield.min_back_us = ap_busy ? sta_yield::kApBusyVisitUS : 500000ull;
+          }
+          if (hold_for_ba && yield.paused && !yield_ba_hold_logged) {
+            log_line("station: holding the pause while Block Ack is negotiated");
+            yield_ba_hold_logged = true;
+          } else if (!hold_for_ba) {
+            yield_ba_hold_logged = false;
+          }
           sta_yield::Action a = yield.tick(t, awdl_unicast_data, eligible);
           if (a == sta_yield::Action::Pause && !sta->set_yield(true)) {
             yield.refused(t);
@@ -2093,7 +2194,7 @@ int main(int argc, char **argv) {
       }
       update_listener();
       if (pump()) busy = true;
-      const bool uq_held = late_card && yield.visiting(now_us());
+      const bool uq_held = pm_yield && yield.visiting(now_us());
       if (inflight > 0 || (!uq.empty() && !uq_held) || !agg.wait.empty() || agg_queued() > 0) busy = true;
       {
         const uint64_t t_end = now_us(), d = t_end - loop_mark;

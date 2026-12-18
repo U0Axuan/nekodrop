@@ -9,7 +9,7 @@ pub const WIFI: usize = ITEMS.len() - 1;
 pub const RAIL: f32 = 48.;
 pub const HOME: f32 = 420. + RAIL;
 pub const FULL: f32 = 728.;
-const ITEMS: [(&str, &str); 9] = [
+const ITEMS: [(&str, &str); 10] = [
     ("nav.home", "\u{e80f}"),
     ("set.tab.general", "\u{e713}"),
     ("set.tab.network", "\u{e774}"),
@@ -19,6 +19,7 @@ const ITEMS: [(&str, &str); 9] = [
     ("set.tab.store", "\u{e719}"),
     ("set.tab.hardware", "\u{e7f4}"),
     ("set.tab.updates", "\u{e946}"),
+    ("set.tab.mcp", "\u{e945}"),
 ];
 pub fn title(i: usize) -> String {
     L::t(ITEMS[i + 1].0)
@@ -30,7 +31,7 @@ pub struct Nav {
     pub hidden: bool,
     editor: Option<Entity<Ui>>,
     wireless: Option<Entity<Ui>>,
-    parent: Option<WeakEntity<Ui>>,
+    pub(super) parent: Option<WeakEntity<Ui>>,
     anchor: Option<PixelRect>,
     last: Option<PixelRect>,
     ticket: Option<Rc<()>>,
@@ -297,6 +298,10 @@ impl Ui {
         self.nav.tab = Some(i);
     }
     pub(super) fn preview_saved_geometry(&self, cx: &mut App) {
+        if let (Some(parent), Some(font)) = (&self.nav.parent, &self.prefs.general.ui_font) {
+            let _ = parent.update(cx, |s, _| s.state.ui_font.clone_from(font));
+            if fonts::activate(font) { cx.refresh_windows(); }
+        }
         if let (Some(parent), Some(radius)) = (&self.nav.parent, self.prefs.general.radius) {
             let _ = parent.update(cx, |s, _| s.state.card_radius = radius);
         }
@@ -461,14 +466,16 @@ impl Ui {
         );
         let text =
             ((rail - 80.) / 96.).clamp(0., 1.) * if self.nav.pages.is_some() { 1. } else { reveal };
-        let step = ((height - 88.) / 10.).clamp(19., 43.);
+        let show_mcp = self.demo || mcp::installed();
+        let rows = if show_mcp {11.} else {10.};
+        let step = ((height - 88.) / rows).clamp(19., 43.);
         let h = (step - 4.).clamp(18., 38.);
-        let gap = ((height - 48. - 10. * step) / 3.).clamp(0., 12.);
+        let gap = ((height - 48. - rows * step) / 3.).clamp(0., 12.);
         let pos = |i: usize| {
-            if i >= 8 {
-                height - 10. - (10 - i) as f32 * step
+            if i == 8 || i == WIFI + 1 {
+                height - 10. - if i == 8 { 2. } else { 1. } * step
             } else {
-                50. + step * i as f32
+                50. + step * if i == 9 { 8. } else { i as f32 }
                     + if i >= 5 {
                         2. * gap
                     } else if i > 0 {
@@ -507,8 +514,10 @@ impl Ui {
                     .child(at(16., pos(i) - gap / 2. - 3., (rail - 32.).max(24.), 1.).bg(rgb(EDGE)))
             }
         }
-        for i in 0..10 {
-            let (label, glyph) = if i == 9 {
+        let mut hint = None;
+        for i in 0..=WIFI+1 {
+            if i == 9 && !show_mcp {continue;}
+            let (label, glyph) = if i == WIFI + 1 {
                 (wireless::title(&self.state.wifi).to_owned(), "\u{e701}")
             } else {
                 (L::t(ITEMS[i].0), ITEMS[i].1)
@@ -539,7 +548,7 @@ impl Ui {
                 15.5 + lift * 1.5,
                 if sel || hot { TEAL } else { SUB },
             ));
-            if i == 9 && !self.state.wifi["ssid"].as_str().unwrap_or("").is_empty() {
+            if i == WIFI + 1 && !self.state.wifi["ssid"].as_str().unwrap_or("").is_empty() {
                 row = row.child(radar::disc(25., h / 2. + 6., 3., GREEN))
             }
             if text > 0. {
@@ -554,20 +563,30 @@ impl Ui {
                         .opacity(text),
                 );
             }
+            // Paint the hint in this frame, like the appearance control. No
+            // deferred tooltip entity or callback can outlive a collapsed rail.
+            if hot && text < 0.1 && visible >= 0.99 && self.nav.pages.is_none() && t > 0.85 {
+                let size = (pages::measure_text(cx, &label, 12., FontWeight::NORMAL) + 20.)
+                    .clamp(44., (width - rail - 16.).clamp(44., 300.));
+                hint = Some(
+                    panel(rail + 5., pos(i) + (h - 28.) / 2., size, 28., 7., CARD)
+                        .child(txt(9., 14., size - 18., label, 12., INK))
+                        .opacity(((t - 0.85) / 0.15).min(1.)),
+                );
+            }
             let button = press(row, 94000 + i, cx, move |s, w, cx| {
                 s.navigate(i.checked_sub(1), w, cx)
             })
             .on_hover(cx.listener(move |s, on: &bool, _, cx| {
-                if *on {
-                    s.nav.hot = Some(i)
-                } else if s.nav.hot == Some(i) {
-                    s.nav.hot = None
+                if *on && s.nav.hot != Some(i) {
+                    s.nav.hot = Some(i);
+                } else if !*on && s.nav.hot == Some(i) {
+                    s.nav.hot = None;
+                } else {
+                    return;
                 }
                 cx.notify()
-            }))
-            .when(text < 0.9, |b| {
-                b.tooltip(move |_, cx| cx.new(|_| plugin_views::BarTip(label.clone())).into())
-            });
+            }));
             bar = bar.child(button);
         }
         // No enclosing frame: fade the rail seam out before the title and footer.
@@ -656,7 +675,7 @@ impl Ui {
                 .id("workspace")
                 .overflow_x_scroll()
                 .child(content),
-        )
+        ).children(hint)
     }
 }
 
